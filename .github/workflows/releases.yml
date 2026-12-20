@@ -257,8 +257,13 @@ jobs:
         if: ${{ matrix.cfg.runner_os == 'windows' }}
         shell: pwsh
         run: |
-          foreach ($dir in @("C:\msys64\usr\bin", "C:\msys64\ucrt64\bin", "D:\msys64\usr\bin", "D:\msys64\ucrt64\bin")) {
-            $dir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Write-Host "unzip usr/bin exists: $(Test-Path 'C:\msys64\usr\bin\unzip.exe')"
+          Write-Host "unzip ucrt64/bin exists: $(Test-Path 'C:\msys64\ucrt64\bin\unzip.exe')"
+          & C:\msys64\usr\bin\pacman.exe -Q unzip
+          $gitBin = "C:\Program Files\Git\usr\bin"
+          foreach ($dll in @("unzip.exe", "libmsys-2.0.dll", "libbz2-1.dll", "libz-1.dll")) {
+            $srcDll = "C:\msys64\usr\bin\$dll"
+            if (Test-Path $srcDll) { Copy-Item $srcDll "$gitBin\$dll" -Force; Write-Host "copied $dll to Git usr/bin" }
           }
       - name: Prepare Vulkan SDK
         # iOS uses the headers bundled with the Vulkan bindings and MoltenVK from its release.
