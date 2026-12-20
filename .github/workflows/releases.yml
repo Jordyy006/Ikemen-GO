@@ -253,6 +253,17 @@ jobs:
             mingw-w64-ucrt-x86_64-SDL2
             mingw-w64-ucrt-x86_64-libxmp
             unzip
+      - name: Expose unzip to Git Bash (fork fix)
+        if: ${{ matrix.cfg.runner_os == 'windows' }}
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "fork-bin"
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          foreach ($dll in @("unzip.exe", "libmsys-2.0.dll", "libbz2-1.dll", "libz-1.dll")) {
+            $srcDll = "C:\msys64\usr\bin\$dll"
+            if (Test-Path $srcDll) { Copy-Item $srcDll "$bin\$dll" -Force }
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Prepare Vulkan SDK
         # iOS uses the headers bundled with the Vulkan bindings and MoltenVK from its release.
         if: ${{ matrix.cfg.runner_os != 'ios' }}
