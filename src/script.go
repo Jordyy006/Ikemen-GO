@@ -5902,6 +5902,47 @@ func systemScriptInit(l *lua.LState) {
 		if sys.netConnection != nil {
 			sys.netConnection.recording, _ = os.Create(strArg(l, 1))
 			sys.netConnection.headerWritten = false
+			return 0
+		}
+		// Local recording: run a local rollback session so local
+		// inputs are captured into a replay file (mirrors the
+		// offline sync-test session in preMatchSetup).
+		if sys.replayFile != nil || !sys.cfg.Netplay.RollbackNetcode {
+			return 0
+		}
+		if sys.rollback.session == nil {
+			rs := NewRollbackSession(sys.cfg.Netplay.Rollback)
+			sys.rollback.session = &rs
+			sys.rollback.session.InitSyncTest(2)
+			sys.rollback.session.netTime = 0
+		}
+		if f, err := os.Create(strArg(l, 1)); err == nil {
+			strict, err1 := collectSyncSettings(&sys.cfg, syncStrict)
+			hostCfg, err2 := collectSyncSettings(&sys.cfg, syncHost)
+			hdrOk := false
+			if err1 == nil && err2 == nil {
+				if err3 := sys.beginSessionOverride("local", strict, hostCfg, sys.currentContentFingerprint()); err3 == nil {
+					if hdr := sys.currentReplayHeader(); hdr != nil {
+						if err4 := writeReplayHeader(f, hdr); err4 == nil {
+							seed := Random()
+							Srand(seed)
+							_ = writeReplaySync(f, seed, sys.preMatchTime)
+							hdrOk = true
+						}
+					}
+				}
+			}
+			if !hdrOk {
+				f.Close()
+				os.Remove(f.Name())
+				return 0
+			}
+			if sys.rollback.session.recording != nil {
+				sys.rollback.session.SaveReplay()
+				sys.rollback.session.recording.Close()
+			}
+			sys.rollback.session.recording = f
+			sys.rollback.session.replaySaved = false
 		}
 		return 0
 	})
@@ -5911,6 +5952,7 @@ func systemScriptInit(l *lua.LState) {
 		function replayStop() end*/
 		if sys.cfg.Netplay.RollbackNetcode {
 			if sys.rollback.session != nil && sys.rollback.session.recording != nil {
+				sys.rollback.session.SaveReplay()
 				sys.rollback.session.recording.Close()
 				sys.rollback.session.recording = nil
 			}
