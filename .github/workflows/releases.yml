@@ -252,6 +252,7 @@ jobs:
             mingw-w64-ucrt-x86_64-tools
             mingw-w64-ucrt-x86_64-SDL2
             mingw-w64-ucrt-x86_64-libxmp
+            unzip
       - name: Prepare Vulkan SDK
         # iOS uses the headers bundled with the Vulkan bindings and MoltenVK from its release.
         if: ${{ matrix.cfg.runner_os != 'ios' }}
