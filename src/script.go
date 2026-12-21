@@ -5904,17 +5904,19 @@ func systemScriptInit(l *lua.LState) {
 			sys.netConnection.headerWritten = false
 			return 0
 		}
-		// Local recording: run a local rollback session so local
-		// inputs are captured into a replay file (mirrors the
-		// offline sync-test session in preMatchSetup).
+		// Local recording: capture effective inputs during the normal local
+		// match loop into sys.localRecorder, in the stock replay format.
+		// The rollback/Ggpo session is intentionally left untouched so the
+		// live match keeps using the standard local loop (AI included).
 		if sys.replayFile != nil || !sys.cfg.Netplay.RollbackNetcode {
 			return 0
 		}
-		if sys.rollback.session == nil {
-			rs := NewRollbackSession(sys.cfg.Netplay.Rollback)
-			sys.rollback.session = &rs
-			sys.rollback.session.InitSyncTest(2)
-			sys.rollback.session.netTime = 0
+		if sys.localRecorder != nil {
+			sys.localRecorder.SaveReplay()
+			if sys.localRecorder.recording != nil {
+				sys.localRecorder.recording.Close()
+			}
+			sys.localRecorder = nil
 		}
 		if f, err := os.Create(strArg(l, 1)); err == nil {
 			strict, err1 := collectSyncSettings(&sys.cfg, syncStrict)
@@ -5937,12 +5939,11 @@ func systemScriptInit(l *lua.LState) {
 				os.Remove(f.Name())
 				return 0
 			}
-			if sys.rollback.session.recording != nil {
-				sys.rollback.session.SaveReplay()
-				sys.rollback.session.recording.Close()
-			}
-			sys.rollback.session.recording = f
-			sys.rollback.session.replaySaved = false
+			rs := NewRollbackSession(sys.cfg.Netplay.Rollback)
+			rs.recording = f
+			rs.replaySaved = false
+			rs.netTime = 0
+			sys.localRecorder = &rs
 		}
 		return 0
 	})
@@ -5950,6 +5951,14 @@ func systemScriptInit(l *lua.LState) {
 		/*Stop input replay recording.
 		@function replayStop
 		function replayStop() end*/
+		if sys.localRecorder != nil {
+			sys.localRecorder.SaveReplay()
+			if sys.localRecorder.recording != nil {
+				sys.localRecorder.recording.Close()
+			}
+			sys.localRecorder = nil
+			_ = sys.endSyncSessionOverride()
+		}
 		if sys.cfg.Netplay.RollbackNetcode {
 			if sys.rollback.session != nil && sys.rollback.session.recording != nil {
 				sys.rollback.session.SaveReplay()

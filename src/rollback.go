@@ -519,6 +519,9 @@ type RollbackSession struct {
 	inputBits           []InputBits
 	inRollback          bool
 	replaySaved         bool
+	recStageInputs [REPLAY_NUM_INPUTS]InputBits
+	recStageAxes   [REPLAY_NUM_INPUTS][6]int8
+	recStageSet    bool
 }
 
 func (rs *RollbackSession) SetInput(time int32, player int, input InputBits, axes [6]int8) {

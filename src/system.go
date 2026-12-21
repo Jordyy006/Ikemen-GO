@@ -321,6 +321,7 @@ type System struct {
 	savePool        GameStatePool
 	loadPool        GameStatePool
 	rollback        RollbackSystem
+	localRecorder *RollbackSession
 	rollbackConfig  RollbackProperties
 	saveState       *GameState
 	saveStateFlag   bool
@@ -535,6 +536,13 @@ func (s *System) init(w, h int32) *lua.LState {
 func (s *System) shutdown() {
 	if !sys.gameEnd {
 		sys.gameEnd = true
+	}
+	if sys.localRecorder != nil {
+		sys.localRecorder.SaveReplay()
+		if sys.localRecorder.recording != nil {
+			sys.localRecorder.recording.Close()
+		}
+		sys.localRecorder = nil
 	}
 	if sys.rollback.session != nil && sys.rollback.session.recording != nil {
 		sys.rollback.session.SaveReplay()
@@ -4101,6 +4109,19 @@ func (s *System) runMatch() (reload bool) {
 
 		// Update game state
 		s.action()
+
+		// Local replay recording: flush staged inputs as one match frame
+		if s.localRecorder != nil && s.replayFile == nil && s.rollback.session == nil && s.localRecorder.recStageSet {
+			inputs := make([]InputBits, REPLAY_NUM_INPUTS)
+			axes := make([][6]int8, REPLAY_NUM_INPUTS)
+			copy(inputs, s.localRecorder.recStageInputs[:])
+			copy(axes, s.localRecorder.recStageAxes[:])
+			s.localRecorder.RecordReplayFrame(s.localRecorder.netTime, inputs, axes)
+			s.localRecorder.netTime++
+			s.localRecorder.recStageInputs = [REPLAY_NUM_INPUTS]InputBits{}
+			s.localRecorder.recStageAxes = [REPLAY_NUM_INPUTS][6]int8{}
+			s.localRecorder.recStageSet = false
+		}
 
 		// Update motif
 		s.uiAction()

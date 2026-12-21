@@ -2714,6 +2714,26 @@ func (cl *CommandList) InputUpdate(char *Char, controller int) bool {
 		}
 	}
 
+	// Local replay recording: stage this controller's effective inputs (no extra AI/device reads)
+	if sys.localRecorder != nil && sys.replayFile == nil && sys.rollback.session == nil && char != nil {
+		rc := controller
+		if isAI {
+			rc = ^controller
+		}
+		if rc >= 0 && rc < REPLAY_NUM_INPUTS {
+			var ib InputBits
+			ib.KeysToBits(buttons)
+			sys.localRecorder.recStageInputs[rc] = ib
+			if !isAI && controller >= 0 && controller < len(sys.inputRemap) {
+				in := sys.inputRemap[controller]
+				if in >= 0 {
+					sys.localRecorder.recStageAxes[rc] = cl.Buffer.InputReader.LocalAnalogInput(in)
+				}
+			}
+			sys.localRecorder.recStageSet = true
+		}
+	}
+
 	// Convert bool slice back to named inputs
 	U, D, L, R := buttons[0], buttons[1], buttons[2], buttons[3]
 	a, b, c := buttons[4], buttons[5], buttons[6]
