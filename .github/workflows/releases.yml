@@ -185,30 +185,6 @@ jobs:
             glibc: ''
             target: ''
             build_target: Win64
-          - runner_os: linux
-            os: ubuntu-22.04
-            goos: linux
-            goarch: amd64
-            bin: Ikemen_GO_Linux
-            glibc: '2.13'
-            target: ''
-            build_target: Linux
-          - runner_os: macos
-            os: macos-15 # macos-13
-            goos: darwin
-            goarch: arm64 # amd64
-            bin: Ikemen_GO_MacOSARM # Ikemen_GO_MacOS
-            glibc: ''
-            target: '10.7'
-            build_target: MacOSARM # MacOS
-          - runner_os: android
-            os: ubuntu-22.04
-            goos: android
-            goarch: arm64
-            bin: ikemen-go.apk
-            glibc: ''
-            target: ''
-            build_target: Android
     runs-on: ${{ matrix.cfg.os }}
     steps:
       - uses: actions/checkout@v7
