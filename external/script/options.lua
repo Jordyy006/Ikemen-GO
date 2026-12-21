@@ -758,6 +758,17 @@ options.t_itemname = {
 		end
 		return true
 	end,
+	--d3d11
+	['d3d11'] = function(t, item, cursorPosY, moveTxt)
+		if getInput(-1, motif.option_info.menu.done.key) then
+			sndPlay(motif.Snd, motif.option_info.cursor.move.snd[1], motif.option_info.cursor.move.snd[2])
+			modifyGameOption('Video.RenderMode', "Direct3D 11")
+			options.modified = true
+			options.needReload = true
+			return false
+		end
+		return true
+	end,
 	--Resolution (submenu)
 	['resolution'] = function(t, item, cursorPosY, moveTxt)
 		if getInput(-1, motif.option_info.menu.add.key, motif.option_info.menu.subtract.key, motif.option_info.menu.done.key) then
@@ -1790,6 +1801,9 @@ function options.f_start()
 	local excluded = {gles32 = true}
 	if runtimeOS == 'android' then
 		excluded = {keyboard = true, gl33 = true, vk13 = true}
+	end
+	if runtimeOS ~= 'windows' then
+		excluded.d3d11 = true
 	end
 	main.f_pruneMenu(options.menu, excluded)
 	main.f_prunePointers(options.t_vardisplayPointers, excluded)
