@@ -321,7 +321,7 @@ type System struct {
 	savePool        GameStatePool
 	loadPool        GameStatePool
 	rollback        RollbackSystem
-	localRecorder *RollbackSession
+	localRecorder   *RollbackSession
 	rollbackConfig  RollbackProperties
 	saveState       *GameState
 	saveStateFlag   bool
@@ -465,6 +465,16 @@ func (s *System) init(w, h int32) *lua.LState {
 	// Init renderer
 	Logcat("Check B: Initializing GFX")
 	gfx.Init()
+	if path, ok := s.cmdFlags["-recordvideo"]; ok && path != "" {
+		w, h := s.window.GetSize()
+		rec, err := NewAVIRecorder(path, w, h, 60)
+		if err != nil {
+			LogMessage("Video recording disabled: %v", err)
+		} else {
+			videoRecorder = rec
+			LogMessage("Recording video to %s (%dx%d @ 60 fps)", path, w, h)
+		}
+	}
 	s.window.SetSwapInterval(s.cfg.Video.VSync) // VSync must be set after Init(), or our config.ini will be ignored
 
 	Logcat("Check C: Initializing GFX Font")
@@ -534,6 +544,12 @@ func (s *System) init(w, h int32) *lua.LState {
 }
 
 func (s *System) shutdown() {
+	if videoRecorder != nil {
+		if err := videoRecorder.Close(); err != nil {
+			LogMessage("Video recording close failed: %v", err)
+		}
+		videoRecorder = nil
+	}
 	if !sys.gameEnd {
 		sys.gameEnd = true
 	}
@@ -862,6 +878,7 @@ func (s *System) await(fps int) bool {
 		} else {
 			gfx.Await()
 		}
+		captureVideoFrame()
 		s.window.UpdateDebugFPS()
 		if s.isTakingScreenshot {
 			defer captureScreen()

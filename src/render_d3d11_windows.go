@@ -639,11 +639,13 @@ type Renderer_D3D11 struct {
 	// Intermediate render target: the scene is drawn here at the internal
 	// resolution (sys.scrrect), like GL33's FBO, so BeginFrame(false) can
 	// preserve content across frames (DISCARD swapchains cannot).
-	rtTex unsafe.Pointer
-	rtRTV unsafe.Pointer
-	rtSRV unsafe.Pointer
-	rtW   int32
-	rtH   int32
+	rtTex      unsafe.Pointer
+	rtRTV      unsafe.Pointer
+	rtSRV      unsafe.Pointer
+	resolveTex unsafe.Pointer
+	rtSamples  uint32
+	rtW        int32
+	rtH        int32
 
 	// Pre-Present snapshot of the back buffer (screenshot source).
 	snap  unsafe.Pointer
@@ -658,7 +660,6 @@ type Renderer_D3D11 struct {
 	blitReady bool
 
 	warnedPost bool
-	warnedMSAA bool
 
 	vs     unsafe.Pointer
 	ps     unsafe.Pointer
@@ -914,6 +915,7 @@ func (r *Renderer_D3D11) Close() {
 	d3dRelease(r.backTex)
 	d3dRelease(r.rtRTV)
 	d3dRelease(r.rtSRV)
+	d3dRelease(r.resolveTex)
 	d3dRelease(r.rtTex)
 	d3dRelease(r.snap)
 	d3dRelease(r.blitVS)
@@ -947,21 +949,45 @@ func (r *Renderer_D3D11) Close() {
 }
 
 // recreateRT builds the intermediate render target at the internal resolution.
+// With MSAA enabled the target is multisampled and resolved into a
+// single-sample texture before the blit (MSAA textures cannot be sampled).
 func (r *Renderer_D3D11) recreateRT(width, height int32) {
 	d3dRelease(r.rtRTV)
 	r.rtRTV = nil
 	d3dRelease(r.rtSRV)
 	r.rtSRV = nil
+	d3dRelease(r.resolveTex)
+	r.resolveTex = nil
 	d3dRelease(r.rtTex)
 	r.rtTex = nil
+	r.rtSamples = 1
 	r.rtW, r.rtH = 0, 0
 	if width <= 0 || height <= 0 || r.dev == nil {
 		return
 	}
+	samples := uint32(1)
+	if sys.msaa > 0 {
+		want := uint32(sys.msaa)
+		for want > 1 {
+			var levels uint32
+			hr, _, _ := syscall.SyscallN(r.dev.Vtbl.CheckMultisampleQualityLevels,
+				uintptr(unsafe.Pointer(r.dev)), uintptr(dxgiFormatR8G8B8A8UNORM),
+				uintptr(want), uintptr(unsafe.Pointer(&levels)))
+			if hrOK(hr) && levels > 0 {
+				samples = want
+				break
+			}
+			want >>= 1
+		}
+	}
+	bind := uint32(d3dBindRenderTarget)
+	if samples == 1 {
+		bind |= d3dBindShaderResource
+	}
 	desc := d3dTexture2DDesc{
 		Width: uint32(width), Height: uint32(height), MipLevels: 1, ArraySize: 1,
-		Format: dxgiFormatR8G8B8A8UNORM, SampleDesc: dxgiSampleDesc{Count: 1},
-		Usage: d3dUsageDefault, BindFlags: d3dBindShaderResource | d3dBindRenderTarget,
+		Format: dxgiFormatR8G8B8A8UNORM, SampleDesc: dxgiSampleDesc{Count: samples},
+		Usage: d3dUsageDefault, BindFlags: bind,
 	}
 	var texObj *d3dObject
 	hr, _, _ := syscall.SyscallN(r.dev.Vtbl.CreateTexture2D,
@@ -972,6 +998,7 @@ func (r *Renderer_D3D11) recreateRT(width, height int32) {
 		return
 	}
 	r.rtTex = unsafe.Pointer(texObj)
+	r.rtSamples = samples
 	var rtvObj *d3dObject
 	hr, _, _ = syscall.SyscallN(r.dev.Vtbl.CreateRenderTargetView,
 		uintptr(unsafe.Pointer(r.dev)), uintptr(r.rtTex), 0,
@@ -979,11 +1006,27 @@ func (r *Renderer_D3D11) recreateRT(width, height int32) {
 	if hrOK(hr) && rtvObj != nil {
 		r.rtRTV = unsafe.Pointer(rtvObj)
 	}
+	srvTarget := r.rtTex
+	if samples > 1 {
+		resolveDesc := desc
+		resolveDesc.SampleDesc = dxgiSampleDesc{Count: 1}
+		resolveDesc.BindFlags = d3dBindShaderResource
+		var resolveObj *d3dObject
+		hr, _, _ = syscall.SyscallN(r.dev.Vtbl.CreateTexture2D,
+			uintptr(unsafe.Pointer(r.dev)), uintptr(unsafe.Pointer(&resolveDesc)), 0,
+			uintptr(unsafe.Pointer(&resolveObj)))
+		if !hrOK(hr) || resolveObj == nil {
+			LogMessage("[D3D11] recreateRT resolve texture failed (hr=0x%08x)", uint32(hr))
+			return
+		}
+		r.resolveTex = unsafe.Pointer(resolveObj)
+		srvTarget = r.resolveTex
+	}
 	srvDesc := d3dSRVDesc{Format: dxgiFormatR8G8B8A8UNORM, ViewDimension: 4}
 	srvDesc.Texture2D.MipLevels = ^uint32(0)
 	var srvObj *d3dObject
 	hr, _, _ = syscall.SyscallN(r.dev.Vtbl.CreateShaderResourceView,
-		uintptr(unsafe.Pointer(r.dev)), uintptr(r.rtTex),
+		uintptr(unsafe.Pointer(r.dev)), uintptr(srvTarget),
 		uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srvObj)))
 	if hrOK(hr) && srvObj != nil {
 		r.rtSRV = unsafe.Pointer(srvObj)
@@ -1165,16 +1208,18 @@ func (r *Renderer_D3D11) presentFrame() {
 		r.warnedPost = true
 		LogMessage("[D3D11] external GLSL post-processing shaders are not supported in v1")
 	}
-	if !r.warnedMSAA && sys.msaa > 0 {
-		r.warnedMSAA = true
-		LogMessage("[D3D11] MSAA is not supported in v1 (using point sampling on blit)")
-	}
 	if r.rtv == nil || r.rtTex == nil {
 		r.presentOnly()
 		return
 	}
 	r.ensureBlit()
 	ctx := r.ctxPtr()
+	if r.rtSamples > 1 && r.resolveTex != nil {
+		// MSAA targets cannot be sampled: resolve into the single-sample copy.
+		syscall.SyscallN(r.ctx.Vtbl.ResolveSubresource, ctx,
+			uintptr(r.resolveTex), 0, uintptr(r.rtTex), 0,
+			uintptr(dxgiFormatR8G8B8A8UNORM))
+	}
 	black := [4]float32{0, 0, 0, 1}
 	syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, ctx, 1, uintptr(unsafe.Pointer(&r.rtv)), 0)
 	syscall.SyscallN(r.ctx.Vtbl.ClearRenderTargetView, ctx, uintptr(r.rtv), uintptr(unsafe.Pointer(&black[0])))
