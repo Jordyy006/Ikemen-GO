@@ -9,6 +9,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -1442,7 +1443,20 @@ func (r *Renderer_D3D11) RenderShadowMapElements(mode PrimitiveMode, count, offs
 // --- Textures (factories) ---
 
 func (r *Renderer_D3D11) newTexture(width, height, depth int32, filter bool) Texture {
+	return r.wrapTexture(width, height, depth, filter)
+}
+
+// wrapTexture creates a texture with a finalizer releasing its D3D objects,
+// mirroring the GL33 backend's finalizer: without it every dropped texture
+// leaks GPU memory for the whole session.
+func (r *Renderer_D3D11) wrapTexture(width, height, depth int32, filter bool) *Texture_D3D11 {
 	t := &Texture_D3D11{r: r, width: width, height: height, depth: depth, filter: filter}
+	runtime.SetFinalizer(t, func(tx *Texture_D3D11) {
+		// D3D11 is not thread-safe: release on the main thread like GL33.
+		sys.mainThreadTask <- func() {
+			tx.releaseTex()
+		}
+	})
 	// GL33 creates the GL texture object immediately, so IsValid() is true
 	// right away; mirror that by allocating the D3D resource eagerly.
 	if r.dev != nil && width > 0 && height > 0 {
@@ -1452,15 +1466,15 @@ func (r *Renderer_D3D11) newTexture(width, height, depth int32, filter bool) Tex
 }
 
 func (r *Renderer_D3D11) newPaletteTexture() Texture {
-	return r.newTexture(256, 1, 32, false)
+	return r.wrapTexture(256, 1, 32, false)
 }
 
 func (r *Renderer_D3D11) newModelTexture(width, height, depth int32, filter bool) Texture {
-	return r.newTexture(width, height, depth, filter)
+	return r.wrapTexture(width, height, depth, filter)
 }
 
 func (r *Renderer_D3D11) newDataTexture(width, height int32) Texture {
-	t := &Texture_D3D11{r: r, width: width, height: height, depth: 128}
+	t := r.wrapTexture(width, height, 128, false)
 	// GL33: NEAREST/CLAMP sampling, empty storage up front.
 	t.SetDataG(nil, TextureSamplingFilterNearest, TextureSamplingFilterNearest,
 		TextureSamplingWrapClampToEdge, TextureSamplingWrapClampToEdge)
@@ -1468,7 +1482,7 @@ func (r *Renderer_D3D11) newDataTexture(width, height int32) Texture {
 }
 
 func (r *Renderer_D3D11) newHDRTexture(width, height int32) Texture {
-	t := &Texture_D3D11{r: r, width: width, height: height, depth: 128}
+	t := r.wrapTexture(width, height, 128, false)
 	// GL33: LINEAR/MIRRORED_REPEAT sampling.
 	t.SetDataG(nil, TextureSamplingFilterLinear, TextureSamplingFilterLinear,
 		TextureSamplingWrapMirroredRepeat, TextureSamplingWrapMirroredRepeat)
@@ -1477,7 +1491,7 @@ func (r *Renderer_D3D11) newHDRTexture(width, height int32) Texture {
 
 func (r *Renderer_D3D11) newCubeMapTexture(widthHeight int32, mipmap bool, lowestMipLevel int32) Texture {
 	LogMessage("[D3D11] Cube map textures not supported in v1 backend")
-	return &Texture_D3D11{r: r, width: widthHeight, height: widthHeight, depth: 128}
+	return r.wrapTexture(widthHeight, widthHeight, 128, false)
 }
 
 // --- ReadPixels / Scissor ---

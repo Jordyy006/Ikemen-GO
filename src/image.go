@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -1650,22 +1651,35 @@ func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff
 	spriteList := make([]*Sprite, int(s.header.NumberOfSprites))
 	var prev *Sprite
 	shofs := int64(s.header.FirstSpriteHeaderOffset)
+	// Buffer the whole SFFv2 subheader table in one sequential read: a
+	// seek plus ~10 tiny reads per sprite is pathologically slow on HDDs.
+	var hdrBuf []byte
+	if s.header.Version[0] != 1 && len(spriteList) > 0 {
+		hdrBuf = make([]byte, len(spriteList)*28)
+		if _, err := f.Seek(shofs, 0); err != nil {
+			return nil, err
+		}
+		if _, err := io.ReadFull(f, hdrBuf); err != nil {
+			return nil, err
+		}
+	}
 	for i := 0; i < len(spriteList); i++ {
 		if loadingCanceled() {
 			return nil, ErrLoadingCanceled
 		}
-		f.Seek(shofs, 0)
 		spriteList[i] = newSprite()
 		var xofs, size uint32
 		var indexOfPrevious uint16
 		switch s.header.Version[0] {
 		case 1:
+			f.Seek(shofs, 0)
 			if err := spriteList[i].readHeader(f, &xofs, &size,
 				&indexOfPrevious); err != nil {
 				return nil, err
 			}
 		case 2:
-			if err := spriteList[i].readHeaderV2(f, &xofs, &size,
+			hr := bytes.NewReader(hdrBuf[i*28 : (i+1)*28])
+			if err := spriteList[i].readHeaderV2(hr, &xofs, &size,
 				lofs, tofs, &indexOfPrevious); err != nil {
 				return nil, err
 			}
@@ -1828,6 +1842,17 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 	headerShofs32 := make([]int64, len(spriteList)) // only used with Version[0] == 1
 	var palState sffv1PalState
 	coloredPalette := -1
+	// Buffer the SFFv2 subheader table in one sequential read (see loadSff).
+	var hdrBuf []byte
+	if sff.header.Version[0] != 1 && len(spriteList) > 0 {
+		hdrBuf = make([]byte, len(spriteList)*28)
+		if _, err := f.Seek(int64(shofs), 0); err != nil {
+			return nil, nil, err
+		}
+		if _, err := io.ReadFull(f, hdrBuf); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Find the SFFv2 palette marked as the character's colored palette
 	if sff.header.Version[0] != 1 {
 		for i := 0; i < int(sff.header.NumberOfPalettes); i++ {
@@ -1844,9 +1869,9 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 
 	for i := 0; i < len(spriteList); i++ {
 		spriteList[i] = newSprite()
-		f.Seek(int64(shofs), 0)
 		switch sff.header.Version[0] {
 		case 1:
+			f.Seek(int64(shofs), 0)
 			if err := spriteList[i].readHeader(f, &xofs, &size, &indexOfPrevious); err != nil {
 				return nil, nil, err
 			}
@@ -1866,7 +1891,8 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 			f.Seek(-1, 1) //Return to where it was.
 			headerShofs32[i] = int64(shofs + 32)
 		case 2:
-			if err := spriteList[i].readHeaderV2(f, &xofs, &size,
+			hr := bytes.NewReader(hdrBuf[i*28 : (i+1)*28])
+			if err := spriteList[i].readHeaderV2(hr, &xofs, &size,
 				lofs, tofs, &indexOfPrevious); err != nil {
 				return nil, nil, err
 			}
