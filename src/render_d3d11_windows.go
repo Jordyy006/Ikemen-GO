@@ -336,13 +336,13 @@ func (t *Texture_D3D11) ensureTexture(format uint32, data []byte, pitch uint32) 
 		t.srv = unsafe.Pointer(srvObj)
 	} else if data != nil {
 		box := d3dBox{Left: 0, Top: 0, Front: 0, Right: uint32(t.width), Bottom: uint32(t.height), Back: 1}
-		syscall.SyscallN(r.ctx.Vtbl.UpdateSubresource, r.ctxPtr(), t.tex, 0,
+		syscall.SyscallN(r.ctx.Vtbl.UpdateSubresource, r.ctxPtr(), uintptr(t.tex), 0,
 			uintptr(unsafe.Pointer(&box)),
 			uintptr(unsafe.Pointer(&data[0])),
 			uintptr(pitch), 0)
 	}
 	if t.useMips && t.srv != nil {
-		syscall.SyscallN(r.ctx.Vtbl.GenerateMips, r.ctxPtr(), t.srv)
+		syscall.SyscallN(r.ctx.Vtbl.GenerateMips, r.ctxPtr(), uintptr(t.srv))
 	}
 }
 
@@ -386,7 +386,7 @@ func (t *Texture_D3D11) SetSubData(data []byte, x, y, width, height, stride int3
 	}
 	converted, pitch := convertRows(data, int(width), int(height), int(srcBpp), int(stride), t.format)
 	box := d3dBox{Left: uint32(x), Top: uint32(y), Front: 0, Right: uint32(x + width), Bottom: uint32(y + height), Back: 1}
-	syscall.SyscallN(t.r.ctx.Vtbl.UpdateSubresource, t.r.ctxPtr(), t.tex, 0,
+	syscall.SyscallN(t.r.ctx.Vtbl.UpdateSubresource, t.r.ctxPtr(), uintptr(t.tex), 0,
 		uintptr(unsafe.Pointer(&box)),
 		uintptr(unsafe.Pointer(&converted[0])),
 		uintptr(pitch), 0)
@@ -456,7 +456,7 @@ func (t *Texture_D3D11) CopyData(src *Texture) {
 			return
 		}
 	}
-	syscall.SyscallN(t.r.ctx.Vtbl.CopyResource, t.r.ctxPtr(), t.tex, s.tex)
+	syscall.SyscallN(t.r.ctx.Vtbl.CopyResource, t.r.ctxPtr(), uintptr(t.tex), uintptr(s.tex))
 }
 
 // samplerState (re)creates the texture's sampler from its parameters.
@@ -624,7 +624,7 @@ func (r *Renderer_D3D11) Init() {
 	wminfo, _ := sys.window.GetWMInfo()
 	var hwnd uintptr
 	if wminfo != nil {
-		hwnd = wminfo.GetWindowsInfo().Window
+		hwnd = uintptr(wminfo.GetWindowsInfo().Window)
 	}
 	if hwnd == 0 {
 		panic(fmt.Errorf("d3d11: could not obtain HWND from SDL window"))
@@ -660,7 +660,7 @@ func (r *Renderer_D3D11) Init() {
 	// Alt+Enter must not toggle fullscreen through DXGI.
 	syscall.SyscallN(factory.Vtbl.MakeWindowAssociation, uintptr(unsafe.Pointer(factory)), uintptr(hwnd), uintptr(0x1|0x2|0x4|0x8))
 	r.swap = swap
-	r.swapW, r.swapH = ww, wh
+	r.swapW, r.swapH = int32(ww), int32(wh)
 	r.createRTV()
 
 	// Shaders (prefer shader model 5.0, fall back to 4.0).
@@ -838,7 +838,7 @@ func (r *Renderer_D3D11) Close() {
 
 func (r *Renderer_D3D11) BeginFrame(clearColor bool) {
 	ww, wh := sys.window.GetSize()
-	if ww > 0 && wh > 0 && (ww != r.swapW || wh != r.swapH) {
+	if ww > 0 && wh > 0 && (int32(ww) != r.swapW || int32(wh) != r.swapH) {
 		if r.rtv != nil {
 			syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, r.ctxPtr(), 0, 0, 0)
 		}
@@ -851,7 +851,7 @@ func (r *Renderer_D3D11) BeginFrame(clearColor bool) {
 			uintptr(ww), uintptr(wh),
 			uintptr(dxgiFormatR8G8B8A8UNORM), 0)
 		if hrOK(hr) {
-			r.swapW, r.swapH = ww, wh
+			r.swapW, r.swapH = int32(ww), int32(wh)
 			r.createRTV()
 		} else {
 			LogMessage("[D3D11] ResizeBuffers failed (hr=0x%08x)", uint32(hr))
@@ -873,7 +873,7 @@ func (r *Renderer_D3D11) BeginFrame(clearColor bool) {
 	r.cbData.VpOffset = [2]float32{float32(sys.scrrect[0]), float32(sys.scrrect[1])}
 	r.cbDirty = true
 	if clearColor || r.needClear {
-		syscall.SyscallN(r.ctx.Vtbl.ClearRenderTargetView, r.ctxPtr(), r.rtv, uintptr(unsafe.Pointer(&r.clearColor[0])))
+		syscall.SyscallN(r.ctx.Vtbl.ClearRenderTargetView, r.ctxPtr(), uintptr(r.rtv), uintptr(unsafe.Pointer(&r.clearColor[0])))
 		r.needClear = false
 	}
 }
@@ -1072,9 +1072,9 @@ func (r *Renderer_D3D11) ReadPixels(data []uint8, width, height int) {
 		r.staging = unsafe.Pointer(obj)
 		r.stagingW, r.stagingH = r.swapW, r.swapH
 	}
-	syscall.SyscallN(r.ctx.Vtbl.CopyResource, r.ctxPtr(), r.staging, r.backTex)
+	syscall.SyscallN(r.ctx.Vtbl.CopyResource, r.ctxPtr(), uintptr(r.staging), uintptr(r.backTex))
 	var mapped d3dMappedSubresource
-	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), r.staging, 0,
+	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.staging), 0,
 		uintptr(d3dMapRead), 0, uintptr(unsafe.Pointer(&mapped)))
 	if !hrOK(hr) || mapped.PData == 0 {
 		return
@@ -1091,7 +1091,7 @@ func (r *Renderer_D3D11) ReadPixels(data []uint8, width, height int) {
 		}
 		copy(data[y*width*4:y*width*4+rowBytes], src[sy*int(mapped.RowPitch):sy*int(mapped.RowPitch)+rowBytes])
 	}
-	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), r.staging, 0)
+	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.staging), 0)
 }
 
 func (r *Renderer_D3D11) EnableScissor(x, y, width, height int32) {
@@ -1267,14 +1267,14 @@ func (r *Renderer_D3D11) SetVertexData(values ...float32) {
 		return
 	}
 	var mapped d3dMappedSubresource
-	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), r.vb, 0,
+	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.vb), 0,
 		uintptr(d3dMapWriteDiscard), 0, uintptr(unsafe.Pointer(&mapped)))
 	if !hrOK(hr) || mapped.PData == 0 {
 		return
 	}
 	dst := unsafe.Slice((*byte)(unsafe.Pointer(mapped.PData)), len(values)*4)
 	copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&values[0])), len(values)*4))
-	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), r.vb, 0)
+	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.vb), 0)
 	r.vertexCount = len(values)
 }
 
@@ -1302,14 +1302,14 @@ func (r *Renderer_D3D11) SetModelIndexData(bufferIndex uint32, values ...uint32)
 		r.ibCap = capSize
 	}
 	var mapped d3dMappedSubresource
-	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), r.ib, 0,
+	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.ib), 0,
 		uintptr(d3dMapWriteDiscard), 0, uintptr(unsafe.Pointer(&mapped)))
 	if !hrOK(hr) || mapped.PData == 0 {
 		return
 	}
 	dst := unsafe.Slice((*byte)(unsafe.Pointer(mapped.PData)), need)
 	copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&values[0])), need))
-	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), r.ib, 0)
+	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.ib), 0)
 	r.indexCount = len(values)
 }
 
@@ -1318,23 +1318,23 @@ func (r *Renderer_D3D11) uploadCB() {
 		return
 	}
 	var mapped d3dMappedSubresource
-	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), r.cb, 0,
+	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.cb), 0,
 		uintptr(d3dMapWriteDiscard), 0, uintptr(unsafe.Pointer(&mapped)))
 	if !hrOK(hr) || mapped.PData == 0 {
 		return
 	}
 	dst := unsafe.Slice((*byte)(unsafe.Pointer(mapped.PData)), 320)
 	copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&r.cbData)), 320))
-	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), r.cb, 0)
+	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.cb), 0)
 	r.cbDirty = false
 }
 
 func (r *Renderer_D3D11) bindCommon() {
 	r.uploadCB()
 	ctx := r.ctxPtr()
-	syscall.SyscallN(r.ctx.Vtbl.VSSetShader, ctx, r.vs, 0, 0)
-	syscall.SyscallN(r.ctx.Vtbl.PSSetShader, ctx, r.ps, 0, 0)
-	syscall.SyscallN(r.ctx.Vtbl.IASetInputLayout, ctx, r.layout)
+	syscall.SyscallN(r.ctx.Vtbl.VSSetShader, ctx, uintptr(r.vs), 0, 0)
+	syscall.SyscallN(r.ctx.Vtbl.PSSetShader, ctx, uintptr(r.ps), 0, 0)
+	syscall.SyscallN(r.ctx.Vtbl.IASetInputLayout, ctx, uintptr(r.layout))
 	syscall.SyscallN(r.ctx.Vtbl.VSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.cb)))
 	syscall.SyscallN(r.ctx.Vtbl.PSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.cb)))
 	// Textures + samplers per slot.
@@ -1354,7 +1354,7 @@ func (r *Renderer_D3D11) bindCommon() {
 		rast = r.rasterSc
 	}
 	if rast != nil {
-		syscall.SyscallN(r.ctx.Vtbl.RSSetState, ctx, rast)
+		syscall.SyscallN(r.ctx.Vtbl.RSSetState, ctx, uintptr(rast))
 	}
 	// Blend state.
 	if !r.blendSet {
@@ -1363,7 +1363,7 @@ func (r *Renderer_D3D11) bindCommon() {
 	}
 	bs := r.blendStateFor(r.curBlendKey)
 	if bs != nil {
-		syscall.SyscallN(r.ctx.Vtbl.OMSetBlendState, ctx, bs, 0, 0xFFFFFFFF)
+		syscall.SyscallN(r.ctx.Vtbl.OMSetBlendState, ctx, uintptr(bs), 0, 0xFFFFFFFF)
 	}
 }
 
@@ -1391,7 +1391,7 @@ func (r *Renderer_D3D11) RenderElements(mode PrimitiveMode, count, offset int) {
 	voff := uint32(0)
 	syscall.SyscallN(r.ctx.Vtbl.IASetVertexBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.vb)),
 		uintptr(unsafe.Pointer(&stride)), uintptr(unsafe.Pointer(&voff)))
-	syscall.SyscallN(r.ctx.Vtbl.IASetIndexBuffer, ctx, r.ib, uintptr(42), 0) // DXGI_FORMAT_R32_UINT
+	syscall.SyscallN(r.ctx.Vtbl.IASetIndexBuffer, ctx, uintptr(r.ib), uintptr(42), 0) // DXGI_FORMAT_R32_UINT
 	syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(d3d11TopologyFor(mode)))
 	syscall.SyscallN(r.ctx.Vtbl.DrawIndexed, ctx, uintptr(uint32(count)), uintptr(uint32(offset/4)), 0)
 }

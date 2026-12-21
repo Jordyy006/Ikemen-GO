@@ -311,8 +311,8 @@ type dxgiFactory struct {
 }
 
 func (f *dxgiFactory) release() {
-	if x != nil {
-		(*d3dObject)(unsafe.Pointer(x)).release()
+	if f != nil {
+		(*d3dObject)(unsafe.Pointer(f)).release()
 	}
 }
 
