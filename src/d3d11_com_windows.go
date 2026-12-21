@@ -575,7 +575,7 @@ func d3d11CreateDevice() (dev *d3dDevice, ctx *d3dContext, featureLevel uint32, 
 		0, // flags
 		uintptr(unsafe.Pointer(&levels[0])),
 		uintptr(uint32(len(levels))),
-		uintptr(100), // D3D11_SDK_VERSION
+		uintptr(7) /* D3D11_SDK_VERSION */, // D3D11_SDK_VERSION
 		uintptr(unsafe.Pointer(&dev)),
 		uintptr(unsafe.Pointer(&gotLevel)),
 		uintptr(unsafe.Pointer(&ctx)),
@@ -586,7 +586,7 @@ func d3d11CreateDevice() (dev *d3dDevice, ctx *d3dContext, featureLevel uint32, 
 			0, uintptr(d3dDriverTypeWARP), 0, 0,
 			uintptr(unsafe.Pointer(&levels[0])),
 			uintptr(uint32(len(levels))),
-			uintptr(100),
+			uintptr(7) /* D3D11_SDK_VERSION */,
 			uintptr(unsafe.Pointer(&dev)),
 			uintptr(unsafe.Pointer(&gotLevel)),
 			uintptr(unsafe.Pointer(&ctx)),
