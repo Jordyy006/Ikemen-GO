@@ -623,7 +623,7 @@ func d3dCompileHLSL(src []byte, entry, target string) ([]byte, error) {
 		0, 0, 0, // name, defines, include
 		uintptr(unsafe.Pointer(entryP)),
 		uintptr(unsafe.Pointer(targetP)),
-		uintptr(0x8000), // D3DCOMPILE_ENABLE_STRICTNESS
+		uintptr(0x800), // D3DCOMPILE_ENABLE_STRICTNESS
 		0, // effects flags
 		uintptr(unsafe.Pointer(&code)),
 		uintptr(unsafe.Pointer(&msgs)),

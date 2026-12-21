@@ -97,6 +97,8 @@ func (s *System) newWindow(w, h int) (*Window, error) {
 				sdl.GLSetAttribute(sdl.GL_CONTEXT_FLAGS, sdl.GL_CONTEXT_DEBUG_FLAG)
 			}
 			windowFlags |= sdl.WINDOW_OPENGL
+		} else if renderName == "Direct3D 11" {
+			// Plain window: Direct3D presents through DXGI on the HWND.
 		} else {
 			windowFlags |= sdl.WINDOW_VULKAN
 		}

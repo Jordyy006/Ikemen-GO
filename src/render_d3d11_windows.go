@@ -31,7 +31,7 @@ cbuffer CB : register(b0) {
 	uint isFlat; uint isRgba; uint isTrapez; uint neg;
 	float iTime; float aspectRatio; float sTime; float _pad2;
 	float2 iResolution; float2 vpOffset;
-	float p[16];
+	float4 p[16];
 };
 
 struct VSIn {
@@ -60,7 +60,7 @@ float glslMod(float x, float y) { return x - y * floor(x / y); }
 float3 rgb2hsv(float3 c) {
 	float4 K = float4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
 	float4 p = lerp(float4(c.b, c.g, K.w, K.z), float4(c.g, c.b, K.x, K.y), step(c.b, c.g));
-	float4 q = lerp(float4(c.r, p.y, p.z, p.x), float4(p.x, p.y, p.w, c.r), step(c.g, c.b));
+	float4 q = lerp(float4(p.x, p.y, p.w, c.r), float4(c.r, p.y, p.z, p.x), step(c.g, c.b));
 	float d = q.x - min(q.w, q.y);
 	float e = 1.0e-10;
 	return float3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
@@ -126,7 +126,7 @@ float4 PSMain(float4 spos : SV_POSITION, float2 texcoord : TEXCOORD0) : SV_TARGE
 }
 `
 
-// Mirror of the HLSL cbuffer above (320 bytes, std140-style packing).
+// Mirror of the HLSL cbuffer above (512 bytes incl. float4 p[16] array).
 type d3dSpriteCB struct {
 	Modelview   [16]float32
 	Projection  [16]float32
@@ -150,7 +150,7 @@ type d3dSpriteCB struct {
 	_           float32
 	IResolution [2]float32
 	VpOffset    [2]float32
-	P           [16]float32
+	P           [16][4]float32
 }
 
 // ---------------------------------------------------------------------------
@@ -658,7 +658,7 @@ func (r *Renderer_D3D11) Init() {
 		panic(fmt.Errorf("d3d11: CreateSwapChain failed (hr=0x%08x)", uint32(hr)))
 	}
 	// Alt+Enter must not toggle fullscreen through DXGI.
-	syscall.SyscallN(factory.Vtbl.MakeWindowAssociation, uintptr(unsafe.Pointer(factory)), uintptr(hwnd), uintptr(0x1|0x2|0x4|0x8))
+	syscall.SyscallN(factory.Vtbl.MakeWindowAssociation, uintptr(unsafe.Pointer(factory)), uintptr(hwnd), uintptr(0x3) /* DXGI_MWA_NO_WINDOW_CHANGES|DXGI_MWA_NO_ALT_ENTER */)
 	r.swap = swap
 	r.swapW, r.swapH = int32(ww), int32(wh)
 	r.createRTV()
@@ -713,8 +713,8 @@ func (r *Renderer_D3D11) Init() {
 	}
 	r.layout = unsafe.Pointer(layoutObj)
 
-	// Dynamic constant buffer (320 bytes) and vertex buffer.
-	r.cb = r.createBuffer(320, d3dUsageDynamic, d3dBindConstantBuffer, d3dCPUAccessWrite)
+	// Dynamic constant buffer (512 bytes) and vertex buffer.
+	r.cb = r.createBuffer(uint32(unsafe.Sizeof(d3dSpriteCB{})), d3dUsageDynamic, d3dBindConstantBuffer, d3dCPUAccessWrite)
 	r.vbCap = 64 * 1024
 	r.vb = r.createBuffer(uint32(r.vbCap), d3dUsageDynamic, d3dBindVertexBuffer, d3dCPUAccessWrite)
 	r.ibCap = 64 * 1024
@@ -916,7 +916,9 @@ func (r *Renderer_D3D11) UnloadCustomSpriteShader(shaderName string) {}
 func (r *Renderer_D3D11) SetSpritePipeline(shaderName string) {}
 
 func (r *Renderer_D3D11) SetCustomUniforms(params [16]float32) {
-	r.cbData.P = params
+	for i := 0; i < 16; i++ {
+		r.cbData.P[i][0] = params[i]
+	}
 	r.cbDirty = true
 }
 
@@ -1323,8 +1325,8 @@ func (r *Renderer_D3D11) uploadCB() {
 	if !hrOK(hr) || mapped.PData == 0 {
 		return
 	}
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(mapped.PData)), 320)
-	copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&r.cbData)), 320))
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(mapped.PData)), int(unsafe.Sizeof(r.cbData)))
+	copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&r.cbData)), int(unsafe.Sizeof(r.cbData))))
 	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.cb), 0)
 	r.cbDirty = false
 }
