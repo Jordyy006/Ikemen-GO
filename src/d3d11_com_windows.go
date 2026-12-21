@@ -18,12 +18,12 @@ import (
 // ---------------------------------------------------------------------------
 
 var (
-	d3d11DLL      windows.Handle
-	dxgiDLL       windows.Handle
-	d3dcompDLL    windows.Handle
-	procD3D11CreateDevice uintptr
+	d3d11DLL               windows.Handle
+	dxgiDLL                windows.Handle
+	d3dcompDLL             windows.Handle
+	procD3D11CreateDevice  uintptr
 	procCreateDXGIFactory1 uintptr
-	procD3DCompile        uintptr
+	procD3DCompile         uintptr
 )
 
 func d3d11LoadLibraries() error {
@@ -91,46 +91,46 @@ func (o *d3dObject) release() {
 
 type d3dDeviceVtbl struct {
 	d3dIUnknownVtbl
-	CreateBuffer                      uintptr
-	CreateTexture1D                   uintptr
-	CreateTexture2D                   uintptr
-	CreateTexture3D                   uintptr
-	CreateShaderResourceView          uintptr
-	CreateUnorderedAccessView         uintptr
-	CreateRenderTargetView            uintptr
-	CreateDepthStencilView            uintptr
-	CreateInputLayout                 uintptr
-	CreateVertexShader                uintptr
-	CreateGeometryShader              uintptr
+	CreateBuffer                         uintptr
+	CreateTexture1D                      uintptr
+	CreateTexture2D                      uintptr
+	CreateTexture3D                      uintptr
+	CreateShaderResourceView             uintptr
+	CreateUnorderedAccessView            uintptr
+	CreateRenderTargetView               uintptr
+	CreateDepthStencilView               uintptr
+	CreateInputLayout                    uintptr
+	CreateVertexShader                   uintptr
+	CreateGeometryShader                 uintptr
 	CreateGeometryShaderWithStreamOutput uintptr
-	CreatePixelShader                 uintptr
-	CreateHullShader                  uintptr
-	CreateDomainShader                uintptr
-	CreateComputeShader               uintptr
-	CreateClassLinkage                uintptr
-	CreateBlendState                  uintptr
-	CreateDepthStencilState           uintptr
-	CreateRasterizerState             uintptr
-	CreateSamplerState                uintptr
-	CreateQuery                       uintptr
-	CreatePredicate                   uintptr
-	CreateCounter                     uintptr
-	CreateDeferredContext             uintptr
-	OpenSharedResource                uintptr
-	CheckFormatSupport                uintptr
-	CheckMultisampleQualityLevels     uintptr
-	CheckCounterInfo                  uintptr
-	CheckCounter                      uintptr
-	CheckFeatureSupport               uintptr
-	GetPrivateData                    uintptr
-	SetPrivateData                    uintptr
-	SetPrivateDataInterface           uintptr
-	GetFeatureLevel                   uintptr
-	GetCreationFlags                  uintptr
-	GetDeviceRemovedReason            uintptr
-	GetImmediateContext               uintptr
-	SetExceptionMode                  uintptr
-	GetExceptionMode                  uintptr
+	CreatePixelShader                    uintptr
+	CreateHullShader                     uintptr
+	CreateDomainShader                   uintptr
+	CreateComputeShader                  uintptr
+	CreateClassLinkage                   uintptr
+	CreateBlendState                     uintptr
+	CreateDepthStencilState              uintptr
+	CreateRasterizerState                uintptr
+	CreateSamplerState                   uintptr
+	CreateQuery                          uintptr
+	CreatePredicate                      uintptr
+	CreateCounter                        uintptr
+	CreateDeferredContext                uintptr
+	OpenSharedResource                   uintptr
+	CheckFormatSupport                   uintptr
+	CheckMultisampleQualityLevels        uintptr
+	CheckCounterInfo                     uintptr
+	CheckCounter                         uintptr
+	CheckFeatureSupport                  uintptr
+	GetPrivateData                       uintptr
+	SetPrivateData                       uintptr
+	SetPrivateDataInterface              uintptr
+	GetFeatureLevel                      uintptr
+	GetCreationFlags                     uintptr
+	GetDeviceRemovedReason               uintptr
+	GetImmediateContext                  uintptr
+	SetExceptionMode                     uintptr
+	GetExceptionMode                     uintptr
 }
 
 type d3dDevice struct {
@@ -145,113 +145,118 @@ func (d *d3dDevice) release() {
 
 type d3dContextVtbl struct {
 	d3dIUnknownVtbl
-	GetDevice                            uintptr
-	GetPrivateData                       uintptr
-	SetPrivateData                       uintptr
-	SetPrivateDataInterface              uintptr
-	VSSetConstantBuffers                 uintptr
-	PSSetShaderResources                 uintptr
-	PSSetShader                          uintptr
-	PSSetSamplers                        uintptr
-	VSSetShader                          uintptr
-	DrawIndexed                          uintptr
-	Draw                                 uintptr
-	Map                                  uintptr
-	Unmap                                uintptr
-	PSSetConstantBuffers                 uintptr
-	IASetInputLayout                     uintptr
-	IASetVertexBuffers                   uintptr
-	IASetIndexBuffer                     uintptr
-	DrawIndexedInstanced                 uintptr
-	DrawInstanced                        uintptr
-	GSSetConstantBuffers                 uintptr
-	GSSetShader                          uintptr
-	IASetPrimitiveTopology               uintptr
-	VSSetShaderResources                 uintptr
-	VSSetSamplers                        uintptr
-	Begin                                uintptr
-	End                                  uintptr
-	GetData                              uintptr
-	SetPredication                       uintptr
-	GSSetShaderResources                 uintptr
-	GSSetSamplers                        uintptr
-	OMSetRenderTargets                   uintptr
+	GetDevice                                 uintptr
+	GetPrivateData                            uintptr
+	SetPrivateData                            uintptr
+	SetPrivateDataInterface                   uintptr
+	VSSetConstantBuffers                      uintptr
+	PSSetShaderResources                      uintptr
+	PSSetShader                               uintptr
+	PSSetSamplers                             uintptr
+	VSSetShader                               uintptr
+	DrawIndexed                               uintptr
+	Draw                                      uintptr
+	Map                                       uintptr
+	Unmap                                     uintptr
+	PSSetConstantBuffers                      uintptr
+	IASetInputLayout                          uintptr
+	IASetVertexBuffers                        uintptr
+	IASetIndexBuffer                          uintptr
+	DrawIndexedInstanced                      uintptr
+	DrawInstanced                             uintptr
+	GSSetConstantBuffers                      uintptr
+	GSSetShader                               uintptr
+	IASetPrimitiveTopology                    uintptr
+	VSSetShaderResources                      uintptr
+	VSSetSamplers                             uintptr
+	Begin                                     uintptr
+	End                                       uintptr
+	GetData                                   uintptr
+	SetPredication                            uintptr
+	GSSetShaderResources                      uintptr
+	GSSetSamplers                             uintptr
+	OMSetRenderTargets                        uintptr
 	OMSetRenderTargetsAndUnorderedAccessViews uintptr
-	OMSetBlendState                      uintptr
-	OMSetDepthStencilState               uintptr
-	SOSetTargets                         uintptr
-	DrawAuto                             uintptr
-	DrawIndexedInstancedIndirect         uintptr
-	DrawInstancedIndirect                uintptr
-	Dispatch                             uintptr
-	DispatchIndirect                     uintptr
-	RSSetState                           uintptr
-	RSSetViewports                       uintptr
-	RSSetScissorRects                    uintptr
-	CopySubresourceRegion                uintptr
-	CopyResource                         uintptr
-	UpdateSubresource                    uintptr
-	CopyStructureCount                   uintptr
-	ClearRenderTargetView                uintptr
-	ClearUnorderedAccessViewUint         uintptr
-	ClearUnorderedAccessViewFloat        uintptr
-	ClearDepthStencilView                uintptr
-	GenerateMips                         uintptr
-	SetResourceMinLOD                    uintptr
-	GetResourceMinLOD                    uintptr
-	ResolveSubresource                   uintptr
-	ExecuteCommandList                   uintptr
-	HSSetShaderResources                 uintptr
-	HSSetSamplers                        uintptr
-	HSSetConstantBuffers                 uintptr
-	DSSetShaderResources                 uintptr
-	DSSetSamplers                        uintptr
-	DSSetConstantBuffers                 uintptr
-	CSSetShaderResources                 uintptr
-	CSSetUnorderedAccessViews            uintptr
-	CSSetShader                          uintptr
-	CSSetSamplers                        uintptr
-	CSSetConstantBuffers                 uintptr
-	VSGetConstantBuffers                 uintptr
-	PSGetShaderResources                 uintptr
-	PSGetSamplers                        uintptr
-	VSGetShader                          uintptr
-	PSGetConstantBuffers                 uintptr
-	IAGetInputLayout                     uintptr
-	IAGetVertexBuffers                   uintptr
-	IAGetIndexBuffer                     uintptr
-	GSGetConstantBuffers                 uintptr
-	GSGetShader                          uintptr
-	IAGetPrimitiveTopology               uintptr
-	VSGetShaderResources                 uintptr
-	VSGetSamplers                        uintptr
-	GetPredication                       uintptr
-	GSGetShaderResources                 uintptr
-	GSGetSamplers                        uintptr
-	OMGetRenderTargets                   uintptr
+	OMSetBlendState                           uintptr
+	OMSetDepthStencilState                    uintptr
+	SOSetTargets                              uintptr
+	DrawAuto                                  uintptr
+	DrawIndexedInstancedIndirect              uintptr
+	DrawInstancedIndirect                     uintptr
+	Dispatch                                  uintptr
+	DispatchIndirect                          uintptr
+	RSSetState                                uintptr
+	RSSetViewports                            uintptr
+	RSSetScissorRects                         uintptr
+	CopySubresourceRegion                     uintptr
+	CopyResource                              uintptr
+	UpdateSubresource                         uintptr
+	CopyStructureCount                        uintptr
+	ClearRenderTargetView                     uintptr
+	ClearUnorderedAccessViewUint              uintptr
+	ClearUnorderedAccessViewFloat             uintptr
+	ClearDepthStencilView                     uintptr
+	GenerateMips                              uintptr
+	SetResourceMinLOD                         uintptr
+	GetResourceMinLOD                         uintptr
+	ResolveSubresource                        uintptr
+	ExecuteCommandList                        uintptr
+	HSSetShaderResources                      uintptr
+	HSSetShader                               uintptr
+	HSSetSamplers                             uintptr
+	HSSetConstantBuffers                      uintptr
+	DSSetShaderResources                      uintptr
+	DSSetShader                               uintptr
+	DSSetSamplers                             uintptr
+	DSSetConstantBuffers                      uintptr
+	CSSetShaderResources                      uintptr
+	CSSetUnorderedAccessViews                 uintptr
+	CSSetShader                               uintptr
+	CSSetSamplers                             uintptr
+	CSSetConstantBuffers                      uintptr
+	VSGetConstantBuffers                      uintptr
+	PSGetShaderResources                      uintptr
+	PSGetShader                               uintptr
+	PSGetSamplers                             uintptr
+	VSGetShader                               uintptr
+	PSGetConstantBuffers                      uintptr
+	IAGetInputLayout                          uintptr
+	IAGetVertexBuffers                        uintptr
+	IAGetIndexBuffer                          uintptr
+	GSGetConstantBuffers                      uintptr
+	GSGetShader                               uintptr
+	IAGetPrimitiveTopology                    uintptr
+	VSGetShaderResources                      uintptr
+	VSGetSamplers                             uintptr
+	GetPredication                            uintptr
+	GSGetShaderResources                      uintptr
+	GSGetSamplers                             uintptr
+	OMGetRenderTargets                        uintptr
 	OMGetRenderTargetsAndUnorderedAccessViews uintptr
-	OMGetBlendState                      uintptr
-	OMGetDepthStencilState               uintptr
-	SOGetTargets                         uintptr
-	RSGetState                           uintptr
-	RSGetViewports                       uintptr
-	RSGetScissorRects                    uintptr
-	HSGetShaderResources                 uintptr
-	HSGetSamplers                        uintptr
-	HSGetConstantBuffers                 uintptr
-	DSGetShaderResources                 uintptr
-	DSGetSamplers                        uintptr
-	DSGetConstantBuffers                 uintptr
-	CSGetShaderResources                 uintptr
-	CSGetUnorderedAccessViews            uintptr
-	CSGetShader                          uintptr
-	CSGetSamplers                          uintptr
-	CSGetConstantBuffers                 uintptr
-	ClearState                           uintptr
-	Flush                                uintptr
-	GetType                              uintptr
-	GetContextFlags                      uintptr
-	FinishCommandList                    uintptr
+	OMGetBlendState                           uintptr
+	OMGetDepthStencilState                    uintptr
+	SOGetTargets                              uintptr
+	RSGetState                                uintptr
+	RSGetViewports                            uintptr
+	RSGetScissorRects                         uintptr
+	HSGetShaderResources                      uintptr
+	HSGetShader                               uintptr
+	HSGetSamplers                             uintptr
+	HSGetConstantBuffers                      uintptr
+	DSGetShaderResources                      uintptr
+	DSGetShader                               uintptr
+	DSGetSamplers                             uintptr
+	DSGetConstantBuffers                      uintptr
+	CSGetShaderResources                      uintptr
+	CSGetUnorderedAccessViews                 uintptr
+	CSGetShader                               uintptr
+	CSGetSamplers                             uintptr
+	CSGetConstantBuffers                      uintptr
+	ClearState                                uintptr
+	Flush                                     uintptr
+	GetType                                   uintptr
+	GetContextFlags                           uintptr
+	FinishCommandList                         uintptr
 }
 
 type d3dContext struct {
@@ -266,21 +271,21 @@ func (c *d3dContext) release() {
 
 type dxgiSwapChainVtbl struct {
 	d3dIUnknownVtbl
-	SetPrivateData         uintptr
+	SetPrivateData          uintptr
 	SetPrivateDataInterface uintptr
-	GetPrivateData         uintptr
-	GetParent              uintptr
-	GetDevice              uintptr
-	Present                uintptr
-	GetBuffer              uintptr
-	SetFullscreenState     uintptr
-	GetFullscreenState     uintptr
-	GetDesc                uintptr
-	ResizeBuffers          uintptr
-	ResizeTarget           uintptr
-	GetContainingOutput    uintptr
-	GetFrameStatistics     uintptr
-	GetLastPresentCount    uintptr
+	GetPrivateData          uintptr
+	GetParent               uintptr
+	GetDevice               uintptr
+	Present                 uintptr
+	GetBuffer               uintptr
+	SetFullscreenState      uintptr
+	GetFullscreenState      uintptr
+	GetDesc                 uintptr
+	ResizeBuffers           uintptr
+	ResizeTarget            uintptr
+	GetContainingOutput     uintptr
+	GetFrameStatistics      uintptr
+	GetLastPresentCount     uintptr
 }
 
 type dxgiSwapChain struct {
@@ -370,14 +375,14 @@ type dxgiModeDesc struct {
 }
 
 type dxgiSwapChainDesc struct {
-	BufferDesc      dxgiModeDesc
-	SampleDesc      dxgiSampleDesc
-	BufferUsage     uint32
-	BufferCount     uint32
-	OutputWindow    uintptr
-	Windowed        uint32
-	SwapEffect      uint32
-	Flags           uint32
+	BufferDesc   dxgiModeDesc
+	SampleDesc   dxgiSampleDesc
+	BufferUsage  uint32
+	BufferCount  uint32
+	OutputWindow uintptr
+	Windowed     uint32
+	SwapEffect   uint32
+	Flags        uint32
 }
 
 type d3dTexture2DDesc struct {
@@ -394,11 +399,11 @@ type d3dTexture2DDesc struct {
 }
 
 type d3dBufferDesc struct {
-	ByteWidth      uint32
-	Usage          uint32
-	BindFlags      uint32
-	CPUAccessFlags uint32
-	MiscFlags      uint32
+	ByteWidth       uint32
+	Usage           uint32
+	BindFlags       uint32
+	CPUAccessFlags  uint32
+	MiscFlags       uint32
 	StructureStride uint32
 }
 
@@ -406,6 +411,11 @@ type d3dSubresourceData struct {
 	PSysMem          uintptr
 	SysMemPitch      uint32
 	SysMemSlicePitch uint32
+}
+
+type d3dQueryDesc struct {
+	Query     uint32
+	MiscFlags uint32
 }
 
 type d3dMappedSubresource struct {
@@ -428,12 +438,12 @@ type d3dBox struct {
 }
 
 type d3dInputElementDesc struct {
-	SemanticName      *byte
-	SemanticIndex     uint32
-	Format            uint32
-	InputSlot         uint32
-	AlignedByteOffset uint32
-	InputSlotClass    uint32
+	SemanticName         *byte
+	SemanticIndex        uint32
+	Format               uint32
+	InputSlot            uint32
+	AlignedByteOffset    uint32
+	InputSlotClass       uint32
 	InstanceDataStepRate uint32
 }
 
@@ -494,32 +504,36 @@ type d3dSRVDesc struct {
 // ---------------------------------------------------------------------------
 
 const (
-	dxgiFormatUnknown              = 0
-	dxgiFormatR8UNORM              = 61
-	dxgiFormatR8G8B8A8UNORM        = 28
-	dxgiFormatB8G8R8A8UNORM        = 87
-	dxgiFormatR32Float             = 41
-	dxgiFormatR16G16B16A16Float    = 10
-	dxgiFormatR32G32B32A32Float    = 2
+	dxgiFormatUnknown           = 0
+	dxgiFormatR8UNORM           = 61
+	dxgiFormatR8G8B8A8UNORM     = 28
+	dxgiFormatB8G8R8A8UNORM     = 87
+	dxgiFormatR32Float          = 41
+	dxgiFormatR16G16B16A16Float = 10
+	dxgiFormatR32G32B32A32Float = 2
 )
 
 const (
-	d3dUsageDefault  = 0
-	d3dUsageDynamic  = 2
-	d3dUsageStaging  = 3
+	d3dUsageDefault = 0
+	d3dUsageDynamic = 2
+	d3dUsageStaging = 3
 )
 
 const (
-	d3dBindVertexBuffer = 0x1
-	d3dBindIndexBuffer  = 0x2
+	d3dBindVertexBuffer   = 0x1
+	d3dBindIndexBuffer    = 0x2
 	d3dBindConstantBuffer = 0x4
 	d3dBindShaderResource = 0x8
 	d3dBindRenderTarget   = 0x20
 )
 
 const (
-	d3dCPUAccessWrite = 0x20000
-	d3dCPUAccessRead  = 0x10000
+	d3dCPUAccessWrite = 0x10000 // D3D11_CPU_ACCESS_WRITE
+	d3dCPUAccessRead  = 0x20000 // D3D11_CPU_ACCESS_READ
+)
+
+const (
+	d3d11ResourceMiscGenerateMips = 0x1
 )
 
 const (
@@ -533,30 +547,30 @@ const (
 )
 
 const (
-	d3dBlendZero            = 1
-	d3dBlendOne             = 2
-	d3dBlendSrcColor        = 3
-	d3dBlendInvSrcColor     = 4
-	d3dBlendSrcAlpha        = 5
-	d3dBlendInvSrcAlpha     = 6
-	d3dBlendDstAlpha        = 7
-	d3dBlendInvDstAlpha     = 8
-	d3dBlendDstColor        = 9
-	d3dBlendInvDstColor     = 10
-	d3dBlendSrcAlphaSat     = 11
+	d3dBlendZero        = 1
+	d3dBlendOne         = 2
+	d3dBlendSrcColor    = 3
+	d3dBlendInvSrcColor = 4
+	d3dBlendSrcAlpha    = 5
+	d3dBlendInvSrcAlpha = 6
+	d3dBlendDstAlpha    = 7
+	d3dBlendInvDstAlpha = 8
+	d3dBlendDstColor    = 9
+	d3dBlendInvDstColor = 10
+	d3dBlendSrcAlphaSat = 11
 )
 
 const (
-	d3dBlendOpAdd              = 1
-	d3dBlendOpSubtract         = 2
-	d3dBlendOpRevSubtract      = 3
-	d3dBlendOpMin              = 4
-	d3dBlendOpMax              = 5
+	d3dBlendOpAdd         = 1
+	d3dBlendOpSubtract    = 2
+	d3dBlendOpRevSubtract = 3
+	d3dBlendOpMin         = 4
+	d3dBlendOpMax         = 5
 )
 
 const (
-	d3dPrimitiveTopologyPointList    = 1
-	d3dPrimitiveTopologyLineStrip    = 3
+	d3dPrimitiveTopologyPointList     = 1
+	d3dPrimitiveTopologyLineStrip     = 3
 	d3dPrimitiveTopologyTriangleStrip = 5
 	d3dPrimitiveTopologyTriangleList  = 4
 )
@@ -575,7 +589,7 @@ func d3d11CreateDevice() (dev *d3dDevice, ctx *d3dContext, featureLevel uint32, 
 		0, // flags
 		uintptr(unsafe.Pointer(&levels[0])),
 		uintptr(uint32(len(levels))),
-		uintptr(7) /* D3D11_SDK_VERSION */, // D3D11_SDK_VERSION
+		uintptr(7), /* D3D11_SDK_VERSION */ // D3D11_SDK_VERSION
 		uintptr(unsafe.Pointer(&dev)),
 		uintptr(unsafe.Pointer(&gotLevel)),
 		uintptr(unsafe.Pointer(&ctx)),
@@ -586,7 +600,7 @@ func d3d11CreateDevice() (dev *d3dDevice, ctx *d3dContext, featureLevel uint32, 
 			0, uintptr(d3dDriverTypeWARP), 0, 0,
 			uintptr(unsafe.Pointer(&levels[0])),
 			uintptr(uint32(len(levels))),
-			uintptr(7) /* D3D11_SDK_VERSION */,
+			uintptr(7), /* D3D11_SDK_VERSION */
 			uintptr(unsafe.Pointer(&dev)),
 			uintptr(unsafe.Pointer(&gotLevel)),
 			uintptr(unsafe.Pointer(&ctx)),
@@ -624,7 +638,7 @@ func d3dCompileHLSL(src []byte, entry, target string) ([]byte, error) {
 		uintptr(unsafe.Pointer(entryP)),
 		uintptr(unsafe.Pointer(targetP)),
 		uintptr(0x800), // D3DCOMPILE_ENABLE_STRICTNESS
-		0, // effects flags
+		0,              // effects flags
 		uintptr(unsafe.Pointer(&code)),
 		uintptr(unsafe.Pointer(&msgs)),
 	)

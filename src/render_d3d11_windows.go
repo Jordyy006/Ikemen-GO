@@ -10,6 +10,7 @@ package main
 import (
 	"fmt"
 	"syscall"
+	"time"
 	"unsafe"
 
 	mgl "github.com/go-gl/mathgl/mgl32"
@@ -60,14 +61,14 @@ float glslMod(float x, float y) { return x - y * floor(x / y); }
 float3 rgb2hsv(float3 c) {
 	float4 K = float4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
 	float4 p = lerp(float4(c.b, c.g, K.w, K.z), float4(c.g, c.b, K.x, K.y), step(c.b, c.g));
-	float4 q = lerp(float4(p.x, p.y, p.w, c.r), float4(c.r, p.y, p.z, p.x), step(c.g, c.b));
+	float4 q = lerp(float4(p.x, p.y, p.w, c.r), float4(c.r, p.y, p.z, p.x), step(p.x, c.r));
 	float d = q.x - min(q.w, q.y);
 	float e = 1.0e-10;
 	return float3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
 }
 
 float3 hsv2rgb(float3 c) {
-	float4 K = float4(1.0, 2.0 / 3.0, 1.0 / 3.0, 0.0);
+	float4 K = float4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
 	float3 p = abs(frac(c.xxx + K.xyz) * 6.0 - K.www);
 	return c.z * lerp(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
 }
@@ -116,13 +117,36 @@ float4 PSMain(float4 spos : SV_POSITION, float2 texcoord : TEXCOORD0) : SV_TARGE
 	if (neg != 0) {
 		c.rgb = neg_base - c.rgb;
 	}
-	c.rgb = lerp(float3((c.r + c.g + c.b) / 3.0), c.rgb, 1.0 - gray);
+	float desat = (c.r + c.g + c.b) / 3.0;
+	c.rgb = lerp(desat.xxx, c.rgb, 1.0 - gray);
 	c.rgb += final_add;
 	c *= final_mul;
 	if (isFlat == 0) {
 		c.rgb = lerp(c.rgb, tint.rgb * c.a, tint.a);
 	}
 	return c;
+}
+`
+
+const d3d11BlitHLSL = `
+Texture2D blitTex : register(t0);
+SamplerState blitSamp : register(s0);
+struct BI {
+	float2 pos : POSITION;
+	float2 uv : TEXCOORD0;
+};
+struct BO {
+	float4 pos : SV_POSITION;
+	float2 uv : TEXCOORD0;
+};
+BO BlitVS(BI v) {
+	BO o;
+	o.pos = float4(v.pos, 0.0, 1.0);
+	o.uv = v.uv;
+	return o;
+}
+float4 BlitPS(BO i) : SV_TARGET {
+	return blitTex.Sample(blitSamp, i.uv);
 }
 `
 
@@ -171,6 +195,9 @@ type Texture_D3D11 struct {
 	mag, min, ws, wt TextureSamplingParam
 	hasParams        bool
 	useMips          bool
+	createdMips      bool
+
+	lastMag, lastMin, lastWs, lastWt TextureSamplingParam
 }
 
 func d3dRelease(p unsafe.Pointer) {
@@ -285,24 +312,39 @@ func convertRows(data []byte, w, h, srcBpp, stride int, format uint32) ([]byte, 
 
 func (t *Texture_D3D11) ensureTexture(format uint32, data []byte, pitch uint32) {
 	r := t.r
+	if r == nil || r.dev == nil {
+		return
+	}
 	if t.tex != nil && t.format != format {
 		t.releaseTex()
 	}
+	// An upload must never read past the staging buffer: pad short payloads.
+	need := int(pitch) * int(t.height)
+	if data != nil && len(data) < need {
+		padded := make([]byte, need)
+		copy(padded, data)
+		data = padded
+	}
 	if t.tex == nil {
-		mips := uint32(1)
-		if t.useMips {
-			mips = 0
-		}
 		desc := d3dTexture2DDesc{
 			Width: uint32(t.width), Height: uint32(t.height),
-			MipLevels: mips, ArraySize: 1, Format: format,
+			MipLevels: 1, ArraySize: 1, Format: format,
 			SampleDesc: dxgiSampleDesc{Count: 1},
 			Usage:      d3dUsageDefault,
 			BindFlags:  d3dBindShaderResource,
 		}
+		if t.useMips {
+			// Full mip chain; GenerateMips() fills it from level 0. This needs
+			// BIND_RENDER_TARGET + RESOURCE_MISC_GENERATE_MIPS, and MipLevels 0
+			// is only valid without initial data (the full subresource array
+			// would have to be supplied otherwise).
+			desc.MipLevels = 0
+			desc.BindFlags = d3dBindShaderResource | d3dBindRenderTarget
+			desc.MiscFlags = d3d11ResourceMiscGenerateMips
+		}
 		var initPtr uintptr
 		var initData d3dSubresourceData
-		if data != nil {
+		if data != nil && !t.useMips {
 			initData = d3dSubresourceData{PSysMem: uintptr(unsafe.Pointer(&data[0])), SysMemPitch: pitch}
 			initPtr = uintptr(unsafe.Pointer(&initData))
 		}
@@ -319,7 +361,7 @@ func (t *Texture_D3D11) ensureTexture(format uint32, data []byte, pitch uint32) 
 		}
 		t.tex = unsafe.Pointer(texObj)
 		t.format = format
-		srvDesc := d3dSRVDesc{Format: format, ViewDimension: 2} // TEXTURE2D
+		srvDesc := d3dSRVDesc{Format: format, ViewDimension: 4} // D3D11_SRV_DIMENSION_TEXTURE2D
 		srvDesc.Texture2D.MipLevels = ^uint32(0)
 		var srvObj *d3dObject
 		hr, _, _ = syscall.SyscallN(r.dev.Vtbl.CreateShaderResourceView,
@@ -334,7 +376,16 @@ func (t *Texture_D3D11) ensureTexture(format uint32, data []byte, pitch uint32) 
 			return
 		}
 		t.srv = unsafe.Pointer(srvObj)
-	} else if data != nil {
+		t.createdMips = t.useMips
+	} else if data != nil && !t.useMips {
+		box := d3dBox{Left: 0, Top: 0, Front: 0, Right: uint32(t.width), Bottom: uint32(t.height), Back: 1}
+		syscall.SyscallN(r.ctx.Vtbl.UpdateSubresource, r.ctxPtr(), uintptr(t.tex), 0,
+			uintptr(unsafe.Pointer(&box)),
+			uintptr(unsafe.Pointer(&data[0])),
+			uintptr(pitch), 0)
+	}
+	if data != nil && t.useMips && t.tex != nil {
+		// Upload level 0 on a full-chain texture, then generate the chain.
 		box := d3dBox{Left: 0, Top: 0, Front: 0, Right: uint32(t.width), Bottom: uint32(t.height), Back: 1}
 		syscall.SyscallN(r.ctx.Vtbl.UpdateSubresource, r.ctxPtr(), uintptr(t.tex), 0,
 			uintptr(unsafe.Pointer(&box)),
@@ -364,7 +415,8 @@ func (t *Texture_D3D11) SetData(data []byte) {
 }
 
 func (t *Texture_D3D11) SetSubData(data []byte, x, y, width, height, stride int32) {
-	if t.width <= 0 || t.height <= 0 || width <= 0 || height <= 0 {
+	if t.width <= 0 || t.height <= 0 || width <= 0 || height <= 0 ||
+		x < 0 || y < 0 || x+width > t.width || y+height > t.height {
 		return
 	}
 	format, _ := t.pickFormat(0)
@@ -393,50 +445,70 @@ func (t *Texture_D3D11) SetSubData(data []byte, x, y, width, height, stride int3
 }
 
 func (t *Texture_D3D11) SetDataG(data []byte, mag, min, ws, wt TextureSamplingParam) {
+	prevMips := t.useMips
 	t.mag, t.min, t.ws, t.wt = mag, min, ws, wt
 	t.hasParams = true
 	t.useMips = min == TextureSamplingFilterNearestMipMapNearest ||
 		min == TextureSamplingFilterLinearMipMapNearest ||
 		min == TextureSamplingFilterNearestMipMapLinear ||
 		min == TextureSamplingFilterLinearMipMapLinear
-	// Recreate with/without mip chain if needed.
-	if t.tex != nil && ((t.format != 0 && t.useMips) || !t.useMips) {
-		// keep existing texture; mip chain mismatch is handled on recreate
+	// The sampler is state on the texture object in GL, but a separate
+	// ID3D11SamplerState here: invalidate the cached sampler whenever the
+	// parameters change so ensureSampler() rebuilds it.
+	if t.sampler != nil {
+		if t.mag != t.lastMag || t.min != t.lastMin || t.ws != t.lastWs || t.wt != t.lastWt {
+			d3dRelease(t.sampler)
+			t.sampler = nil
+		}
+	}
+	t.lastMag, t.lastMin, t.lastWs, t.lastWt = mag, min, ws, wt
+	// A texture created without a mip chain cannot gain GenerateMips later:
+	// recreate the resource when the mip requirement flips.
+	if t.tex != nil && t.useMips != prevMips {
+		t.releaseTex()
 	}
 	t.SetData(data)
 }
 
 func (t *Texture_D3D11) SetPixelData(data []float32) {
-	if t.width <= 0 || t.height <= 0 || len(data) == 0 {
+	if t.width <= 0 || t.height <= 0 {
 		return
 	}
 	n := int(t.width * t.height)
+	if len(data) == 0 {
+		// Keep current content; just (re)allocate if needed.
+		t.ensureTexture(dxgiFormatR32G32B32A32Float, nil, 0)
+		return
+	}
 	raw := unsafe.Slice((*byte)(unsafe.Pointer(&data[0])), len(data)*4)
 	var format uint32
 	var pitch uint32
 	var payload []byte
 	switch {
-	case len(data) == n*4:
+	case len(data) >= n*4:
 		format = dxgiFormatR32G32B32A32Float
-		payload = raw
+		payload = raw[:n*16]
 		pitch = uint32(t.width * 16)
-	case len(data) == n*3:
-		format = dxgiFormatR16G16B16A16Float
-		payload = make([]byte, n*8)
+	case len(data) >= n*3:
+		// Expand float32 RGB -> RGBA32F with alpha = 1.0 (no precision loss,
+		// unlike the previous float16 slot copy which corrupted the data).
+		format = dxgiFormatR32G32B32A32Float
+		payload = make([]byte, n*16)
 		for i := 0; i < n; i++ {
-			copy(payload[i*8:], raw[i*12:i*12+12])
-			// alpha = 1.0 in float16 (0x3c00)
-			payload[i*8+6] = 0x00
-			payload[i*8+7] = 0x3c
+			copy(payload[i*16:i*16+12], raw[i*12:i*12+12])
+			*(*float32)(unsafe.Pointer(&payload[i*16+12])) = 1.0
 		}
-		pitch = uint32(t.width * 8)
-	case len(data) == n:
+		pitch = uint32(t.width * 16)
+	case len(data) >= n:
 		format = dxgiFormatR32Float
-		payload = raw
+		payload = raw[:n*4]
 		pitch = uint32(t.width * 4)
 	default:
+		// Too little data: zero-fill the remainder so the upload never reads
+		// out of bounds.
 		format = dxgiFormatR32G32B32A32Float
-		payload = raw
+		payload = make([]byte, n*16)
+		copy(payload, raw)
 		pitch = uint32(t.width * 16)
 	}
 	t.ensureTexture(format, payload, pitch)
@@ -448,6 +520,9 @@ func (t *Texture_D3D11) CopyData(src *Texture) {
 	}
 	s, ok := (*src).(*Texture_D3D11)
 	if !ok || s == nil || s.tex == nil {
+		return
+	}
+	if s.width != t.width || s.height != t.height || s.format != t.format {
 		return
 	}
 	if t.tex == nil {
@@ -465,7 +540,7 @@ func (t *Texture_D3D11) ensureSampler() unsafe.Pointer {
 		return t.sampler
 	}
 	r := t.r
-	filter := uint32(0) // POINT
+	filter := uint32(0)                           // POINT
 	au, av, aw := uint32(3), uint32(3), uint32(3) // CLAMP
 	if t.hasParams {
 		filter = d3d11FilterFor(t.mag, t.min)
@@ -561,6 +636,30 @@ type Renderer_D3D11 struct {
 	vsync        int
 	needClear    bool
 
+	// Intermediate render target: the scene is drawn here at the internal
+	// resolution (sys.scrrect), like GL33's FBO, so BeginFrame(false) can
+	// preserve content across frames (DISCARD swapchains cannot).
+	rtTex unsafe.Pointer
+	rtRTV unsafe.Pointer
+	rtSRV unsafe.Pointer
+	rtW   int32
+	rtH   int32
+
+	// Pre-Present snapshot of the back buffer (screenshot source).
+	snap  unsafe.Pointer
+	snapW int32
+	snapH int32
+
+	blitVS    unsafe.Pointer
+	blitPS    unsafe.Pointer
+	blitSamp  unsafe.Pointer
+	blitVB    unsafe.Pointer
+	blitScale bool
+	blitReady bool
+
+	warnedPost bool
+	warnedMSAA bool
+
 	vs     unsafe.Pointer
 	ps     unsafe.Pointer
 	layout unsafe.Pointer
@@ -570,20 +669,20 @@ type Renderer_D3D11 struct {
 	ib     unsafe.Pointer
 	ibCap  int
 
-	cbData       d3dSpriteCB
-	cbDirty      bool
-	boundTex     [8]*Texture_D3D11
-	vertexCount  int
-	indexCount   int
-	topology     uint32
+	cbData      d3dSpriteCB
+	cbDirty     bool
+	boundTex    [8]*Texture_D3D11
+	vertexCount int
+	indexCount  int
+	topology    uint32
 
-	blendCache   map[d3dBlendKey]unsafe.Pointer
-	curBlendKey  d3dBlendKey
-	blendSet     bool
-	rasterSc     unsafe.Pointer // scissor enabled
-	rasterNoSc   unsafe.Pointer // scissor disabled
-	scissorOn    bool
-	scissorRect  [4]int32
+	blendCache  map[d3dBlendKey]unsafe.Pointer
+	curBlendKey d3dBlendKey
+	blendSet    bool
+	rasterSc    unsafe.Pointer // scissor enabled
+	rasterNoSc  unsafe.Pointer // scissor disabled
+	scissorOn   bool
+	scissorRect [4]int32
 
 	staging    unsafe.Pointer
 	stagingW   int32
@@ -805,11 +904,22 @@ func (r *Renderer_D3D11) createRTV() {
 	d3dRelease(r.staging)
 	r.staging = nil
 	r.stagingW, r.stagingH = 0, 0
+	d3dRelease(r.snap)
+	r.snap = nil
+	r.snapW, r.snapH = 0, 0
 }
 
 func (r *Renderer_D3D11) Close() {
 	d3dRelease(r.rtv)
 	d3dRelease(r.backTex)
+	d3dRelease(r.rtRTV)
+	d3dRelease(r.rtSRV)
+	d3dRelease(r.rtTex)
+	d3dRelease(r.snap)
+	d3dRelease(r.blitVS)
+	d3dRelease(r.blitPS)
+	d3dRelease(r.blitSamp)
+	d3dRelease(r.blitVB)
 	d3dRelease(r.staging)
 	d3dRelease(r.layout)
 	d3dRelease(r.vs)
@@ -836,6 +946,55 @@ func (r *Renderer_D3D11) Close() {
 	}
 }
 
+// recreateRT builds the intermediate render target at the internal resolution.
+func (r *Renderer_D3D11) recreateRT(width, height int32) {
+	d3dRelease(r.rtRTV)
+	r.rtRTV = nil
+	d3dRelease(r.rtSRV)
+	r.rtSRV = nil
+	d3dRelease(r.rtTex)
+	r.rtTex = nil
+	r.rtW, r.rtH = 0, 0
+	if width <= 0 || height <= 0 || r.dev == nil {
+		return
+	}
+	desc := d3dTexture2DDesc{
+		Width: uint32(width), Height: uint32(height), MipLevels: 1, ArraySize: 1,
+		Format: dxgiFormatR8G8B8A8UNORM, SampleDesc: dxgiSampleDesc{Count: 1},
+		Usage: d3dUsageDefault, BindFlags: d3dBindShaderResource | d3dBindRenderTarget,
+	}
+	var texObj *d3dObject
+	hr, _, _ := syscall.SyscallN(r.dev.Vtbl.CreateTexture2D,
+		uintptr(unsafe.Pointer(r.dev)), uintptr(unsafe.Pointer(&desc)), 0,
+		uintptr(unsafe.Pointer(&texObj)))
+	if !hrOK(hr) || texObj == nil {
+		LogMessage("[D3D11] recreateRT CreateTexture2D failed (hr=0x%08x)", uint32(hr))
+		return
+	}
+	r.rtTex = unsafe.Pointer(texObj)
+	var rtvObj *d3dObject
+	hr, _, _ = syscall.SyscallN(r.dev.Vtbl.CreateRenderTargetView,
+		uintptr(unsafe.Pointer(r.dev)), uintptr(r.rtTex), 0,
+		uintptr(unsafe.Pointer(&rtvObj)))
+	if hrOK(hr) && rtvObj != nil {
+		r.rtRTV = unsafe.Pointer(rtvObj)
+	}
+	srvDesc := d3dSRVDesc{Format: dxgiFormatR8G8B8A8UNORM, ViewDimension: 4}
+	srvDesc.Texture2D.MipLevels = ^uint32(0)
+	var srvObj *d3dObject
+	hr, _, _ = syscall.SyscallN(r.dev.Vtbl.CreateShaderResourceView,
+		uintptr(unsafe.Pointer(r.dev)), uintptr(r.rtTex),
+		uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srvObj)))
+	if hrOK(hr) && srvObj != nil {
+		r.rtSRV = unsafe.Pointer(srvObj)
+	}
+	if r.rtRTV != nil {
+		black := [4]float32{0, 0, 0, 1}
+		syscall.SyscallN(r.ctx.Vtbl.ClearRenderTargetView, r.ctxPtr(), uintptr(r.rtRTV), uintptr(unsafe.Pointer(&black[0])))
+	}
+	r.rtW, r.rtH = width, height
+}
+
 func (r *Renderer_D3D11) BeginFrame(clearColor bool) {
 	ww, wh := sys.window.GetSize()
 	if ww > 0 && wh > 0 && (int32(ww) != r.swapW || int32(wh) != r.swapH) {
@@ -857,28 +1016,214 @@ func (r *Renderer_D3D11) BeginFrame(clearColor bool) {
 			LogMessage("[D3D11] ResizeBuffers failed (hr=0x%08x)", uint32(hr))
 		}
 	}
-	if r.rtv == nil {
+	gw, gh := sys.scrrect[2], sys.scrrect[3]
+	if gw <= 0 || gh <= 0 {
+		gw, gh = r.swapW, r.swapH
+	}
+	if r.rtTex == nil || r.rtW != gw || r.rtH != gh {
+		r.recreateRT(gw, gh)
+	}
+	if r.rtRTV == nil {
+		if r.rtv != nil {
+			syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, r.ctxPtr(), 1, uintptr(unsafe.Pointer(&r.rtv)), 0)
+		}
 		return
 	}
-	syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, r.ctxPtr(), 1, uintptr(unsafe.Pointer(&r.rtv)), 0)
+	syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, r.ctxPtr(), 1, uintptr(unsafe.Pointer(&r.rtRTV)), 0)
 	vp := d3dViewport{
 		TopLeftX: float32(sys.scrrect[0]), TopLeftY: float32(sys.scrrect[1]),
-		Width: float32(sys.scrrect[2]), Height: float32(sys.scrrect[3]),
+		Width: float32(gw), Height: float32(gh),
 		MinDepth: 0, MaxDepth: 1,
-	}
-	if vp.Width <= 0 || vp.Height <= 0 {
-		vp.Width, vp.Height = float32(r.swapW), float32(r.swapH)
 	}
 	syscall.SyscallN(r.ctx.Vtbl.RSSetViewports, r.ctxPtr(), 1, uintptr(unsafe.Pointer(&vp)))
 	r.cbData.VpOffset = [2]float32{float32(sys.scrrect[0]), float32(sys.scrrect[1])}
 	r.cbDirty = true
 	if clearColor || r.needClear {
-		syscall.SyscallN(r.ctx.Vtbl.ClearRenderTargetView, r.ctxPtr(), uintptr(r.rtv), uintptr(unsafe.Pointer(&r.clearColor[0])))
+		syscall.SyscallN(r.ctx.Vtbl.ClearRenderTargetView, r.ctxPtr(), uintptr(r.rtRTV), uintptr(unsafe.Pointer(&r.clearColor[0])))
 		r.needClear = false
 	}
+	// GL33 clears the depth buffer every frame; sprites need no depth here.
 }
 
 func (r *Renderer_D3D11) EndFrame() {
+	r.presentFrame()
+}
+
+func (r *Renderer_D3D11) Await() {
+	if r.ctx == nil {
+		return
+	}
+	syscall.SyscallN(r.ctx.Vtbl.Flush, r.ctxPtr())
+	// GL33 uses gl.Finish(): block until the GPU is idle so the next frame
+	// (and deferred screenshot reads) start from a settled command queue.
+	r.waitIdle()
+}
+
+// waitIdle blocks until the device context queue is empty (event query).
+// A fresh query is used per call: ending an already-pending query is invalid.
+func (r *Renderer_D3D11) waitIdle() {
+	desc := d3dQueryDesc{Query: 0 /* D3D11_QUERY_EVENT */}
+	var obj *d3dObject
+	hr, _, _ := syscall.SyscallN(r.dev.Vtbl.CreateQuery,
+		uintptr(unsafe.Pointer(r.dev)),
+		uintptr(unsafe.Pointer(&desc)),
+		uintptr(unsafe.Pointer(&obj)))
+	if !hrOK(hr) || obj == nil {
+		return
+	}
+	defer obj.release()
+	ctx := r.ctxPtr()
+	syscall.SyscallN(r.ctx.Vtbl.End, ctx, uintptr(unsafe.Pointer(obj)))
+	syscall.SyscallN(r.ctx.Vtbl.Flush, ctx)
+	for i := 0; i < 5000; i++ {
+		var done uint32
+		hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.GetData, ctx, uintptr(unsafe.Pointer(obj)), uintptr(unsafe.Pointer(&done)), 4, 0)
+		if hrOK(hr) {
+			return
+		}
+		time.Sleep(1 * time.Millisecond)
+	}
+}
+
+// ensureBlit lazily builds the back-buffer blit resources.
+func (r *Renderer_D3D11) ensureBlit() {
+	if r.blitReady && r.blitVS != nil && r.blitPS != nil && r.blitVB != nil {
+		linear := sys.cfg.Video.WindowScaleMode
+		if r.blitSamp == nil || r.blitScale != linear {
+			d3dRelease(r.blitSamp)
+			r.blitSamp = nil
+			f := uint32(0)
+			if linear {
+				f = 0x15 // MIN_MAG_MIP_LINEAR
+			}
+			desc := d3dSamplerDesc{Filter: f, AddressU: 3, AddressV: 3, AddressW: 3,
+				MaxAnisotropy: 1, ComparisonFunc: 1, MinLOD: 0, MaxLOD: 3.402823466e38}
+			var obj *d3dObject
+			hr, _, _ := syscall.SyscallN(r.dev.Vtbl.CreateSamplerState,
+				uintptr(unsafe.Pointer(r.dev)), uintptr(unsafe.Pointer(&desc)),
+				uintptr(unsafe.Pointer(&obj)))
+			if hrOK(hr) && obj != nil {
+				r.blitSamp = unsafe.Pointer(obj)
+			}
+			r.blitScale = linear
+		}
+		return
+	}
+	var vsBytes, psBytes []byte
+	var err error
+	for _, ver := range []string{"5_0", "4_0"} {
+		if vsBytes, err = d3dCompileHLSL([]byte(d3d11BlitHLSL), "BlitVS", "vs_"+ver); err != nil {
+			continue
+		}
+		if psBytes, err = d3dCompileHLSL([]byte(d3d11BlitHLSL), "BlitPS", "ps_"+ver); err != nil {
+			continue
+		}
+		break
+	}
+	if err != nil || vsBytes == nil {
+		LogMessage("[D3D11] blit shader compile failed: %v", err)
+		return
+	}
+	var vsObj, psObj *d3dObject
+	hr, _, _ := syscall.SyscallN(r.dev.Vtbl.CreateVertexShader,
+		uintptr(unsafe.Pointer(r.dev)), uintptr(unsafe.Pointer(&vsBytes[0])), uintptr(uint32(len(vsBytes))), 0,
+		uintptr(unsafe.Pointer(&vsObj)))
+	if !hrOK(hr) || vsObj == nil {
+		return
+	}
+	r.blitVS = unsafe.Pointer(vsObj)
+	hr, _, _ = syscall.SyscallN(r.dev.Vtbl.CreatePixelShader,
+		uintptr(unsafe.Pointer(r.dev)), uintptr(unsafe.Pointer(&psBytes[0])), uintptr(uint32(len(psBytes))), 0,
+		uintptr(unsafe.Pointer(&psObj)))
+	if !hrOK(hr) || psObj == nil {
+		return
+	}
+	r.blitPS = unsafe.Pointer(psObj)
+	// D3D texture coordinates have their origin at the top-left while NDC
+	// (-1,-1) is the bottom-left of the viewport: swap V in the quad so the
+	// blit does not flip the scene vertically.
+	verts := [16]float32{-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0}
+	r.blitVB = r.createBuffer(uint32(len(verts)*4), d3dUsageDynamic, d3dBindVertexBuffer, d3dCPUAccessWrite)
+	if r.blitVB == nil {
+		return
+	}
+	var mapped d3dMappedSubresource
+	hr, _, _ = syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.blitVB), 0,
+		uintptr(d3dMapWriteDiscard), 0, uintptr(unsafe.Pointer(&mapped)))
+	if hrOK(hr) && mapped.PData != 0 {
+		dst := unsafe.Slice((*byte)(unsafe.Pointer(mapped.PData)), len(verts)*4)
+		copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&verts[0])), len(verts)*4))
+		syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.blitVB), 0)
+	}
+	r.blitReady = true
+}
+
+// presentFrame resolves the intermediate render target onto the swap chain,
+// snapshots the back buffer for screenshots, then presents.
+func (r *Renderer_D3D11) presentFrame() {
+	if !r.warnedPost && len(sys.cfg.Video.ExternalShaders) > 0 {
+		r.warnedPost = true
+		LogMessage("[D3D11] external GLSL post-processing shaders are not supported in v1")
+	}
+	if !r.warnedMSAA && sys.msaa > 0 {
+		r.warnedMSAA = true
+		LogMessage("[D3D11] MSAA is not supported in v1 (using point sampling on blit)")
+	}
+	if r.rtv == nil || r.rtTex == nil {
+		r.presentOnly()
+		return
+	}
+	r.ensureBlit()
+	ctx := r.ctxPtr()
+	black := [4]float32{0, 0, 0, 1}
+	syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, ctx, 1, uintptr(unsafe.Pointer(&r.rtv)), 0)
+	syscall.SyscallN(r.ctx.Vtbl.ClearRenderTargetView, ctx, uintptr(r.rtv), uintptr(unsafe.Pointer(&black[0])))
+	x, y, width, height := sys.window.GetScaledViewportSize()
+	if width <= 0 || height <= 0 {
+		width, height = r.swapW, r.swapH
+	}
+	vp := d3dViewport{TopLeftX: float32(x), TopLeftY: float32(y), Width: float32(width), Height: float32(height), MinDepth: 0, MaxDepth: 1}
+	syscall.SyscallN(r.ctx.Vtbl.RSSetViewports, ctx, 1, uintptr(unsafe.Pointer(&vp)))
+	syscall.SyscallN(r.ctx.Vtbl.VSSetShader, ctx, uintptr(r.blitVS), 0, 0)
+	syscall.SyscallN(r.ctx.Vtbl.PSSetShader, ctx, uintptr(r.blitPS), 0, 0)
+	syscall.SyscallN(r.ctx.Vtbl.IASetInputLayout, ctx, uintptr(r.layout))
+	// Reset blending/scissor state left over from the scene (GL33 does the
+	// same in EndFrame) so the blit is opaque and full-screen.
+	opaque := r.blendStateFor(d3dBlendKey{enable: false})
+	if opaque != nil {
+		syscall.SyscallN(r.ctx.Vtbl.OMSetBlendState, ctx, uintptr(opaque), 0, 0xFFFFFFFF)
+	}
+	r.scissorOn = false
+	if r.rasterNoSc != nil {
+		syscall.SyscallN(r.ctx.Vtbl.RSSetState, ctx, uintptr(r.rasterNoSc))
+	}
+	stride := uint32(16)
+	off := uint32(0)
+	syscall.SyscallN(r.ctx.Vtbl.IASetVertexBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.blitVB)), uintptr(unsafe.Pointer(&stride)), uintptr(unsafe.Pointer(&off)))
+	srv := r.rtSRV
+	syscall.SyscallN(r.ctx.Vtbl.PSSetShaderResources, ctx, 0, 1, uintptr(unsafe.Pointer(&srv)))
+	samp := r.blitSamp
+	syscall.SyscallN(r.ctx.Vtbl.PSSetSamplers, ctx, 0, 1, uintptr(unsafe.Pointer(&samp)))
+	syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(d3dPrimitiveTopologyTriangleStrip))
+	syscall.SyscallN(r.ctx.Vtbl.Draw, ctx, 4, 0)
+	// Screenshot source: snapshot the composed back buffer before Present
+	// (a DISCARD swap chain invalidates it afterwards).
+	r.snapshotBack()
+	sync := r.vsync
+	if sync < 0 {
+		sync = 1
+	}
+	if sync > 4 {
+		sync = 4
+	}
+	hr, _, _ := syscall.SyscallN(r.swap.Vtbl.Present, uintptr(unsafe.Pointer(r.swap)), uintptr(uint32(sync)), 0)
+	if !hrOK(hr) {
+		LogMessage("[D3D11] Present failed (hr=0x%08x)", uint32(hr))
+	}
+}
+
+// presentOnly presents without a scene (device/resources missing).
+func (r *Renderer_D3D11) presentOnly() {
 	sync := r.vsync
 	if sync < 0 {
 		sync = 1
@@ -887,19 +1232,36 @@ func (r *Renderer_D3D11) EndFrame() {
 		sync = 4
 	}
 	syscall.SyscallN(r.swap.Vtbl.Present, uintptr(unsafe.Pointer(r.swap)), uintptr(uint32(sync)), 0)
-	r.needClear = true
 }
 
-func (r *Renderer_D3D11) Await() {
-	if r.ctx != nil {
-		syscall.SyscallN(r.ctx.Vtbl.Flush, r.ctxPtr())
+// snapshotBack copies the current back buffer into r.snap before Present.
+func (r *Renderer_D3D11) snapshotBack() {
+	if r.backTex == nil {
+		return
 	}
+	if r.snap == nil || r.snapW != r.swapW || r.snapH != r.swapH {
+		d3dRelease(r.snap)
+		r.snap = nil
+		desc := d3dTexture2DDesc{
+			Width: uint32(r.swapW), Height: uint32(r.swapH), MipLevels: 1, ArraySize: 1,
+			Format: dxgiFormatR8G8B8A8UNORM, SampleDesc: dxgiSampleDesc{Count: 1},
+			Usage: d3dUsageDefault, BindFlags: d3dBindShaderResource,
+		}
+		var obj *d3dObject
+		hr, _, _ := syscall.SyscallN(r.dev.Vtbl.CreateTexture2D,
+			uintptr(unsafe.Pointer(r.dev)), uintptr(unsafe.Pointer(&desc)), 0,
+			uintptr(unsafe.Pointer(&obj)))
+		if !hrOK(hr) || obj == nil {
+			return
+		}
+		r.snap = unsafe.Pointer(obj)
+		r.snapW, r.snapH = r.swapW, r.swapH
+	}
+	syscall.SyscallN(r.ctx.Vtbl.CopyResource, r.ctxPtr(), uintptr(r.snap), uintptr(r.backTex))
 }
 
 func (r *Renderer_D3D11) IsModelEnabled() bool  { return false }
-func (r *Renderer_D3D11) IsShadowEnabled() bool { return false }
-
-// --- Custom shaders: unsupported in v1 (GLSL), fall back to default ---
+func (r *Renderer_D3D11) IsShadowEnabled() bool { return false } // --- Custom shaders: unsupported in v1 (GLSL), fall back to default ---
 
 var d3d11CustomShaderWarned = map[string]bool{}
 
@@ -916,8 +1278,10 @@ func (r *Renderer_D3D11) UnloadCustomSpriteShader(shaderName string) {}
 func (r *Renderer_D3D11) SetSpritePipeline(shaderName string) {}
 
 func (r *Renderer_D3D11) SetCustomUniforms(params [16]float32) {
+	// GL exposes p0..p15 as individual floats; the HLSL array is float4
+	// p[16], so map scalar i to the i-th float of the flattened array.
 	for i := 0; i < 16; i++ {
-		r.cbData.P[i][0] = params[i]
+		r.cbData.P[i/4][i%4] = params[i]
 	}
 	r.cbDirty = true
 }
@@ -951,6 +1315,9 @@ func (r *Renderer_D3D11) blendStateFor(key d3dBlendKey) unsafe.Pointer {
 		return s
 	}
 	var desc d3dBlendDesc
+	for i := range desc.RenderTarget {
+		desc.RenderTarget[i] = d3dRenderTargetBlendDesc{RenderTargetWriteMask: 0x0F}
+	}
 	if key.enable {
 		op := uint32(d3dBlendOpAdd)
 		if key.eq == BlendReverseSubtract {
@@ -994,39 +1361,49 @@ func (r *Renderer_D3D11) DisableBlending() {
 func (r *Renderer_D3D11) prepareShadowMapPipeline(bufferIndex uint32) {}
 func (r *Renderer_D3D11) setShadowMapPipeline(doubleSided, invertFrontFace, useUV, useNormal, useTangent, useVertColor, useJoint0, useJoint1 bool, numVertices, vertAttrOffset uint32) {
 }
-func (r *Renderer_D3D11) ReleaseShadowPipeline() {}
+func (r *Renderer_D3D11) ReleaseShadowPipeline()                                    {}
 func (r *Renderer_D3D11) prepareModelPipeline(bufferIndex uint32, env *Environment) {}
 func (r *Renderer_D3D11) SetModelPipeline(eq BlendEquation, src, dst BlendFunc, depthTest, depthMask, doubleSided, invertFrontFace, useUV, useNormal, useTangent, useVertColor, useJoint0, useJoint1, useOutlineAttribute bool, numVertices, vertAttrOffset uint32) {
 }
 func (r *Renderer_D3D11) SetMeshOutlinePipeline(invertFrontFace bool, meshOutline float32) {}
-func (r *Renderer_D3D11) ReleaseModelPipeline()                                  {}
-func (r *Renderer_D3D11) RenderCubeMap(envTexture Texture, cubeTexture Texture)  {}
+func (r *Renderer_D3D11) ReleaseModelPipeline()                                            {}
+func (r *Renderer_D3D11) RenderCubeMap(envTexture Texture, cubeTexture Texture)            {}
 func (r *Renderer_D3D11) RenderFilteredCubeMap(distribution int32, cubeTexture Texture, filteredTexture Texture, mipmapLevel, sampleCount int32, roughness float32) {
 }
 func (r *Renderer_D3D11) RenderLUT(distribution int32, cubeTexture Texture, lutTexture Texture, sampleCount int32) {
 }
-func (r *Renderer_D3D11) SetModelUniformI(name string, val int)                     {}
-func (r *Renderer_D3D11) SetModelUniformF(name string, values ...float32)           {}
-func (r *Renderer_D3D11) SetModelUniformFv(name string, values []float32)           {}
-func (r *Renderer_D3D11) SetModelUniformMatrix(name string, value []float32)        {}
-func (r *Renderer_D3D11) SetModelUniformMatrix3(name string, value []float32)       {}
-func (r *Renderer_D3D11) SetModelTexture(name string, t Texture)                   {}
-func (r *Renderer_D3D11) SetShadowMapUniformI(name string, val int)                 {}
-func (r *Renderer_D3D11) SetShadowMapUniformF(name string, values ...float32)       {}
-func (r *Renderer_D3D11) SetShadowMapUniformFv(name string, values []float32)       {}
-func (r *Renderer_D3D11) SetShadowMapUniformMatrix(name string, value []float32)    {}
-func (r *Renderer_D3D11) SetShadowMapUniformMatrix3(name string, value []float32)   {}
-func (r *Renderer_D3D11) SetShadowMapTexture(name string, t Texture)                {}
-func (r *Renderer_D3D11) SetShadowFrameTexture(i uint32)                            {}
-func (r *Renderer_D3D11) SetShadowFrameCubeTexture(i uint32)                        {}
+func (r *Renderer_D3D11) SetModelUniformI(name string, val int)                   {}
+func (r *Renderer_D3D11) SetModelUniformF(name string, values ...float32)         {}
+func (r *Renderer_D3D11) SetModelUniformFv(name string, values []float32)         {}
+func (r *Renderer_D3D11) SetModelUniformMatrix(name string, value []float32)      {}
+func (r *Renderer_D3D11) SetModelUniformMatrix3(name string, value []float32)     {}
+func (r *Renderer_D3D11) SetModelTexture(name string, t Texture)                  {}
+func (r *Renderer_D3D11) SetShadowMapUniformI(name string, val int)               {}
+func (r *Renderer_D3D11) SetShadowMapUniformF(name string, values ...float32)     {}
+func (r *Renderer_D3D11) SetShadowMapUniformFv(name string, values []float32)     {}
+func (r *Renderer_D3D11) SetShadowMapUniformMatrix(name string, value []float32)  {}
+func (r *Renderer_D3D11) SetShadowMapUniformMatrix3(name string, value []float32) {}
+func (r *Renderer_D3D11) SetShadowMapTexture(name string, t Texture)              {}
+func (r *Renderer_D3D11) SetShadowFrameTexture(i uint32)                          {}
+func (r *Renderer_D3D11) SetShadowFrameCubeTexture(i uint32)                      {}
 func (r *Renderer_D3D11) RenderShadowMapElements(mode PrimitiveMode, count, offset int) {
-	r.RenderElements(mode, count, offset)
+	// Shadows are disabled in v1 (IsShadowEnabled() == false); GL33 only
+	// reaches this path with shadows on, so draw nothing here.
+	_ = mode
+	_ = count
+	_ = offset
 }
 
 // --- Textures (factories) ---
 
 func (r *Renderer_D3D11) newTexture(width, height, depth int32, filter bool) Texture {
-	return &Texture_D3D11{r: r, width: width, height: height, depth: depth, filter: filter}
+	t := &Texture_D3D11{r: r, width: width, height: height, depth: depth, filter: filter}
+	// GL33 creates the GL texture object immediately, so IsValid() is true
+	// right away; mirror that by allocating the D3D resource eagerly.
+	if r.dev != nil && width > 0 && height > 0 {
+		t.ensureTexture(dxgiFormatR8G8B8A8UNORM, nil, 0)
+	}
+	return t
 }
 
 func (r *Renderer_D3D11) newPaletteTexture() Texture {
@@ -1038,11 +1415,19 @@ func (r *Renderer_D3D11) newModelTexture(width, height, depth int32, filter bool
 }
 
 func (r *Renderer_D3D11) newDataTexture(width, height int32) Texture {
-	return &Texture_D3D11{r: r, width: width, height: height, depth: 128}
+	t := &Texture_D3D11{r: r, width: width, height: height, depth: 128}
+	// GL33: NEAREST/CLAMP sampling, empty storage up front.
+	t.SetDataG(nil, TextureSamplingFilterNearest, TextureSamplingFilterNearest,
+		TextureSamplingWrapClampToEdge, TextureSamplingWrapClampToEdge)
+	return t
 }
 
 func (r *Renderer_D3D11) newHDRTexture(width, height int32) Texture {
-	return &Texture_D3D11{r: r, width: width, height: height, depth: 128}
+	t := &Texture_D3D11{r: r, width: width, height: height, depth: 128}
+	// GL33: LINEAR/MIRRORED_REPEAT sampling.
+	t.SetDataG(nil, TextureSamplingFilterLinear, TextureSamplingFilterLinear,
+		TextureSamplingWrapMirroredRepeat, TextureSamplingWrapMirroredRepeat)
+	return t
 }
 
 func (r *Renderer_D3D11) newCubeMapTexture(widthHeight int32, mipmap bool, lowestMipLevel int32) Texture {
@@ -1074,10 +1459,20 @@ func (r *Renderer_D3D11) ReadPixels(data []uint8, width, height int) {
 		r.staging = unsafe.Pointer(obj)
 		r.stagingW, r.stagingH = r.swapW, r.swapH
 	}
-	syscall.SyscallN(r.ctx.Vtbl.CopyResource, r.ctxPtr(), uintptr(r.staging), uintptr(r.backTex))
+	snapTex := r.snap
+	if snapTex == nil {
+		snapTex = r.backTex
+	}
+	box := d3dBox{Left: 0, Top: 0, Front: 0, Right: uint32(r.swapW), Bottom: uint32(r.swapH), Back: 1}
+	syscall.SyscallN(r.ctx.Vtbl.CopySubresourceRegion, r.ctxPtr(), uintptr(r.staging), 0, 0, 0, 0, uintptr(snapTex), 0, uintptr(unsafe.Pointer(&box)))
 	var mapped d3dMappedSubresource
 	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.staging), 0,
 		uintptr(d3dMapRead), 0, uintptr(unsafe.Pointer(&mapped)))
+	for i := 0; (!hrOK(hr) || mapped.PData == 0) && i < 100; i++ {
+		time.Sleep(1 * time.Millisecond)
+		hr, _, _ = syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.staging), 0,
+			uintptr(d3dMapRead), 0, uintptr(unsafe.Pointer(&mapped)))
+	}
 	if !hrOK(hr) || mapped.PData == 0 {
 		return
 	}
@@ -1112,23 +1507,17 @@ func (r *Renderer_D3D11) DisableScissor() {
 
 // --- Uniforms ---
 
-func transposeInto(dst *[16]float32, src []float32) {
-	for row := 0; row < 4; row++ {
-		for col := 0; col < 4; col++ {
-			dst[row*4+col] = src[col*4+row]
-		}
-	}
-}
-
 func (r *Renderer_D3D11) SetUniformMatrix(name string, value []float32) {
 	if len(value) < 16 {
 		return
 	}
+	// mgl matrices are column-major ([16]float32), exactly what float4x4
+	// (column-major) expects in HLSL, so upload without transposing.
 	switch name {
 	case "modelview":
-		transposeInto(&r.cbData.Modelview, value)
+		copy(r.cbData.Modelview[:], value[:16])
 	case "projection":
-		transposeInto(&r.cbData.Projection, value)
+		copy(r.cbData.Projection[:], value[:16])
 	default:
 		return
 	}
@@ -1295,7 +1684,7 @@ func (r *Renderer_D3D11) SetModelIndexData(bufferIndex uint32, values ...uint32)
 			capSize = need
 		}
 		if capSize < 64*1024 {
-			capSize = 64*1024
+			capSize = 64 * 1024
 		}
 		r.ib = r.createBuffer(uint32(capSize), d3dUsageDynamic, d3dBindIndexBuffer, d3dCPUAccessWrite)
 		if r.ib == nil {
@@ -1415,12 +1804,28 @@ func d3d11TopologyFor(mode PrimitiveMode) uint32 {
 	}
 }
 
+// d3dRemapGLDepth converts a GL-style projection (post-divide z in [-1,1])
+// to D3D clip space (z in [0,1]) by folding the remap into the z row:
+// z_d3d = 0.5*z_gl + 0.5*w.
+// d3dRemapGLDepth converts a GL-style projection (post-divide z in [-1,1])
+// to D3D clip space (z in [0,1]) by folding the remap into the z row:
+// z_d3d = 0.5*z_gl + 0.5*w.
+func d3dRemapGLDepth(m mgl.Mat4) mgl.Mat4 {
+	out := m
+	for c := 0; c < 4; c++ {
+		z := out[c*4+2]
+		w := out[c*4+3]
+		out[c*4+2] = 0.5*z + 0.5*w
+	}
+	return out
+}
+
 func (r *Renderer_D3D11) PerspectiveProjectionMatrix(angle, aspect, near, far float32) mgl.Mat4 {
-	return mgl.Perspective(angle, aspect, near, far)
+	return d3dRemapGLDepth(mgl.Perspective(angle, aspect, near, far))
 }
 
 func (r *Renderer_D3D11) OrthographicProjectionMatrix(left, right, bottom, top, near, far float32) mgl.Mat4 {
-	return mgl.Ortho(left, right, bottom, top, near, far)
+	return d3dRemapGLDepth(mgl.Ortho(left, right, bottom, top, near, far))
 }
 
 func (r *Renderer_D3D11) SetVSync(interval int) {
@@ -1428,48 +1833,3 @@ func (r *Renderer_D3D11) SetVSync(interval int) {
 }
 
 func (r *Renderer_D3D11) NewWorkerThread() bool { return false }
-
-// ---------------------------------------------------------------------------
-// Font renderer (milestone 1 placeholder: no glyph drawing yet)
-// ---------------------------------------------------------------------------
-
-type FontRenderer_D3D11 struct{}
-
-func (r *FontRenderer_D3D11) Init(renderer interface{}) {}
-
-func (r *FontRenderer_D3D11) LoadFont(file string, scale int32, windowWidth int, windowHeight int) (interface{}, error) {
-	return &Font_D3D11{scale: scale}, nil
-}
-
-type Font_D3D11 struct {
-	scale int32
-	color [4]float32
-	spfx  ShaderPalFX
-}
-
-func (f *Font_D3D11) SetColor(red, green, blue, alpha float32) {
-	f.color = [4]float32{red, green, blue, alpha}
-}
-
-func (f *Font_D3D11) SetPalFX(spfx ShaderPalFX) {
-	f.spfx = spfx
-}
-
-func (f *Font_D3D11) UpdateResolution(windowWidth, windowHeight int) {}
-
-func (f *Font_D3D11) Printf(x, y float32, xscl, yscl float32, spacingXAdd float32, align int32, blend bool, window [4]int32,
-	rxadd float32, rot Rotation, projectionMode int32, fLength float32, rcx, rcy float32,
-	fs string, argv ...interface{}) error {
-	// TODO(milestone2): rasterize glyphs to textures and draw quads.
-	return nil
-}
-
-func (f *Font_D3D11) Width(scale float32, spacingXAdd float32, fs string, argv ...interface{}) float32 {
-	n := len([]rune(fmt.Sprintf(fs, argv...)))
-	adv := float32(f.scale) * 0.55
-	if adv <= 0 {
-		adv = 8
-	}
-	return float32(n) * adv * scale
-}
-
