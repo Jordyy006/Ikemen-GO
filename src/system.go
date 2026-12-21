@@ -4110,13 +4110,18 @@ func (s *System) runMatch() (reload bool) {
 		// Update game state
 		s.action()
 
-		// Local replay recording: flush staged inputs as one match frame
+		// Local replay recording: stream staged inputs as one match frame,
+		// emitting a sync marker at each new round (stock replay format).
 		if s.localRecorder != nil && s.replayFile == nil && s.rollback.session == nil && s.localRecorder.recStageSet {
-			inputs := make([]InputBits, REPLAY_NUM_INPUTS)
-			axes := make([][6]int8, REPLAY_NUM_INPUTS)
-			copy(inputs, s.localRecorder.recStageInputs[:])
-			copy(axes, s.localRecorder.recStageAxes[:])
-			s.localRecorder.RecordReplayFrame(s.localRecorder.netTime, inputs, axes)
+			if s.roundNo != s.localRecorder.recRound {
+				s.localRecorder.recRound = s.roundNo
+				seed := Random()
+				Srand(seed)
+				_ = writeReplaySync(s.localRecorder.recording, seed, s.preMatchTime)
+			}
+			for i := 0; i < REPLAY_NUM_INPUTS; i++ {
+				_ = writeReplayInput(s.localRecorder.recording, s.localRecorder.recStageInputs[i], s.localRecorder.recStageAxes[i])
+			}
 			s.localRecorder.netTime++
 			s.localRecorder.recStageInputs = [REPLAY_NUM_INPUTS]InputBits{}
 			s.localRecorder.recStageAxes = [REPLAY_NUM_INPUTS][6]int8{}

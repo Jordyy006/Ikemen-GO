@@ -522,6 +522,7 @@ type RollbackSession struct {
 	recStageInputs [REPLAY_NUM_INPUTS]InputBits
 	recStageAxes   [REPLAY_NUM_INPUTS][6]int8
 	recStageSet    bool
+	recRound       int32
 }
 
 func (rs *RollbackSession) SetInput(time int32, player int, input InputBits, axes [6]int8) {

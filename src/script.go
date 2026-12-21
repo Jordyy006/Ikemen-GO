@@ -5941,8 +5941,11 @@ func systemScriptInit(l *lua.LState) {
 			}
 			rs := NewRollbackSession(sys.cfg.Netplay.Rollback)
 			rs.recording = f
-			rs.replaySaved = false
+			// Streaming mode: frames and per-round sync markers are written
+			// incrementally by the match loop; SaveReplay() becomes a no-op.
+			rs.replaySaved = true
 			rs.netTime = 0
+			rs.recRound = 1
 			sys.localRecorder = &rs
 		}
 		return 0
