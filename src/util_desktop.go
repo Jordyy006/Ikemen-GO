@@ -69,6 +69,8 @@ func selectRenderer(cfgVal string) (Renderer, FontRenderer) {
 	case "Vulkan 1.3":
 		gfx = &Renderer_VK{}
 		gfxFont = &FontRenderer_VK{}
+	case "Direct3D 11":
+		gfx, gfxFont = newD3D11Renderers()
 	default:
 		fmt.Printf("Error: Invalid RenderMode '%s'. Defaulting to OpenGL 3.3.\n", cfgVal)
 		gfx = &Renderer_GL33{}
