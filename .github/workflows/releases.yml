@@ -242,6 +242,12 @@ jobs:
             mingw-w64-x86_64-SDL2
             mingw-w64-x86_64-yasm
             mingw-w64-x86_64-libxmp
+      - name: Install unzip (fork fix)
+        if: ${{ matrix.cfg.runner_os == 'windows' }}
+        shell: pwsh
+        run: |
+          choco install unzip -y --no-progress
+          where.exe unzip
       - name: Prepare Vulkan SDK
         uses: humbletim/setup-vulkan-sdk@v1.2.1
         with:
