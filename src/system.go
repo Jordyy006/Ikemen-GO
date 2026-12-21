@@ -4240,6 +4240,16 @@ func (s *System) runMatch() (reload bool) {
 		}
 	}
 
+	// Local replay recording: finalize the file when the match ends
+	if s.localRecorder != nil {
+		s.localRecorder.SaveReplay()
+		if s.localRecorder.recording != nil {
+			s.localRecorder.recording.Close()
+		}
+		s.localRecorder = nil
+		_ = s.endSyncSessionOverride()
+	}
+
 	return false
 }
 
