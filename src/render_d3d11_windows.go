@@ -116,7 +116,7 @@ float4 PSMain(float4 spos : SV_POSITION, float2 texcoord : TEXCOORD0) : SV_TARGE
 	if (neg != 0) {
 		c.rgb = neg_base - c.rgb;
 	}
-	c.rgb = lerp(float3((c.r + c.g + c.b) / 3.0, c.rgb, 1.0 - gray);
+	c.rgb = lerp(float3((c.r + c.g + c.b) / 3.0), c.rgb, 1.0 - gray);
 	c.rgb += final_add;
 	c *= final_mul;
 	if (isFlat == 0) {
