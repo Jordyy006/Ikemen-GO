@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"fmt"
@@ -1319,7 +1320,9 @@ func (s *Sprite) readV2(f io.ReadSeeker, offset int64, datasize uint32) error {
 	} else if s.rle == 0 {
 		f.Seek(offset, 0)
 		px = make([]uint8, datasize)
-		binary.Read(f, binary.LittleEndian, px)
+		if _, err := io.ReadFull(f, px); err != nil {
+			return err
+		}
 
 		switch s.coldepth {
 		case 8:
@@ -1343,9 +1346,8 @@ func (s *Sprite) readV2(f io.ReadSeeker, offset int64, datasize uint32) error {
 				datasize = 4
 			}
 			px = make([]byte, datasize-4)
-			if err := binary.Read(f, binary.LittleEndian, px); err != nil {
-				panic(err)
-				//return err
+			if _, err := io.ReadFull(f, px); err != nil {
+				return err
 			}
 		}
 
@@ -1615,6 +1617,36 @@ func loadingCanceled() bool {
 	return sys.loader.cancelRequested() || sys.gameEnd || sys.loader.state == LS_Cancel
 }
 
+// bufferedReadSeeker adds read-ahead buffering on top of a seekable source
+// while keeping io.ReadSeeker semantics: Seek drops the buffer and
+// repositions the source, so interleaved seek/read sequences stay correct.
+// It turns the millions of tiny reads done by the SFF parsers into a few
+// large sequential reads.
+type bufferedReadSeeker struct {
+	src io.ReadSeeker
+	br  *bufio.Reader
+}
+
+func newBufferedReadSeeker(src io.ReadSeeker, size int) *bufferedReadSeeker {
+	if size <= 0 {
+		size = 256 * 1024
+	}
+	return &bufferedReadSeeker{src: src, br: bufio.NewReaderSize(src, size)}
+}
+
+func (b *bufferedReadSeeker) Read(p []byte) (int, error) {
+	return b.br.Read(p)
+}
+
+func (b *bufferedReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	n, err := b.src.Seek(offset, whence)
+	if err != nil {
+		return n, err
+	}
+	b.br.Reset(b.src)
+	return n, nil
+}
+
 // Loads the full SFF file
 func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff, error) {
 	if loadingCanceled() {
@@ -1637,13 +1669,16 @@ func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff
 		chk(f.Close())
 	}()
 
+	// All reads below go through the buffered seeker.
+	bs := newBufferedReadSeeker(f, 256*1024)
+
 	var lofs, tofs uint32
-	if err := s.header.Read(f, &lofs, &tofs); err != nil {
+	if err := s.header.Read(bs, &lofs, &tofs); err != nil {
 		return nil, err
 	}
 
 	// Load SFFv2 palettes
-	if err := s.loadPalettes(f, lofs); err != nil {
+	if err := s.loadPalettes(bs, lofs); err != nil {
 		return nil, err
 	}
 
@@ -1656,10 +1691,10 @@ func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff
 	var hdrBuf []byte
 	if s.header.Version[0] != 1 && len(spriteList) > 0 {
 		hdrBuf = make([]byte, len(spriteList)*28)
-		if _, err := f.Seek(shofs, 0); err != nil {
+		if _, err := bs.Seek(shofs, 0); err != nil {
 			return nil, err
 		}
-		if _, err := io.ReadFull(f, hdrBuf); err != nil {
+		if _, err := io.ReadFull(bs, hdrBuf); err != nil {
 			return nil, err
 		}
 	}
@@ -1672,8 +1707,8 @@ func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff
 		var indexOfPrevious uint16
 		switch s.header.Version[0] {
 		case 1:
-			f.Seek(shofs, 0)
-			if err := spriteList[i].readHeader(f, &xofs, &size,
+			bs.Seek(shofs, 0)
+			if err := spriteList[i].readHeader(bs, &xofs, &size,
 				&indexOfPrevious); err != nil {
 				return nil, err
 			}
@@ -1701,7 +1736,7 @@ func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff
 			switch s.header.Version[0] {
 			case 1:
 				isCharFirstSprite := char && (prev == nil || spriteList[i].Group == 0 && spriteList[i].Number == 0)
-				if err := spriteList[i].read(f, &s.header, shofs+32, size,
+				if err := spriteList[i].read(bs, &s.header, shofs+32, size,
 					xofs, prev, &s.palList, isCharFirstSprite); err != nil {
 					return nil, err
 				}
@@ -1712,7 +1747,7 @@ func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff
 					}
 				}
 			case 2:
-				if err := spriteList[i].readV2(f, int64(xofs), size); err != nil {
+				if err := spriteList[i].readV2(bs, int64(xofs), size); err != nil {
 					return nil, err
 				}
 			}
@@ -1811,18 +1846,21 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 		chk(f.Close())
 	}()
 
+	// All reads below go through the buffered seeker.
+	bs := newBufferedReadSeeker(f, 256*1024)
+
 	// Read SFF header
 	var lofs, tofs uint32
-	if err := sff.header.Read(f, &lofs, &tofs); err != nil {
+	if err := sff.header.Read(bs, &lofs, &tofs); err != nil {
 		return nil, nil, err
 	}
 
 	read := func(x interface{}) error {
-		return binary.Read(f, binary.LittleEndian, x)
+		return binary.Read(bs, binary.LittleEndian, x)
 	}
 
 	// Load SFFv2 palettes
-	if err := sff.loadPalettes(f, lofs); err != nil {
+	if err := sff.loadPalettes(bs, lofs); err != nil {
 		return nil, nil, err
 	}
 
@@ -1846,17 +1884,17 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 	var hdrBuf []byte
 	if sff.header.Version[0] != 1 && len(spriteList) > 0 {
 		hdrBuf = make([]byte, len(spriteList)*28)
-		if _, err := f.Seek(int64(shofs), 0); err != nil {
+		if _, err := bs.Seek(int64(shofs), 0); err != nil {
 			return nil, nil, err
 		}
-		if _, err := io.ReadFull(f, hdrBuf); err != nil {
+		if _, err := io.ReadFull(bs, hdrBuf); err != nil {
 			return nil, nil, err
 		}
 	}
 	// Find the SFFv2 palette marked as the character's colored palette
 	if sff.header.Version[0] != 1 {
 		for i := 0; i < int(sff.header.NumberOfPalettes); i++ {
-			f.Seek(int64(sff.header.FirstPaletteHeaderOffset)+int64(i*16), 0)
+			bs.Seek(int64(sff.header.FirstPaletteHeaderOffset)+int64(i*16), 0)
 			var gn_ [3]int16
 			if err := read(gn_[:]); err != nil {
 				return nil, nil, err
@@ -1871,8 +1909,8 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 		spriteList[i] = newSprite()
 		switch sff.header.Version[0] {
 		case 1:
-			f.Seek(int64(shofs), 0)
-			if err := spriteList[i].readHeader(f, &xofs, &size, &indexOfPrevious); err != nil {
+			bs.Seek(int64(shofs), 0)
+			if err := spriteList[i].readHeader(bs, &xofs, &size, &indexOfPrevious); err != nil {
 				return nil, nil, err
 			}
 			//Check if the sprite uses a shared palette or not, in this format every sprite needs to be checked.
@@ -1888,7 +1926,7 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 				palState.initialLocation = palState.location
 			}
 			shofs = shofs - 32
-			f.Seek(-1, 1) //Return to where it was.
+			bs.Seek(-1, 1) //Return to where it was.
 			headerShofs32[i] = int64(shofs + 32)
 		case 2:
 			hr := bytes.NewReader(hdrBuf[i*28 : (i+1)*28])
@@ -1929,10 +1967,10 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 						switch sff.header.Version[0] {
 						case 1:
 							isCharFirstSprite := char && (prev == nil || spriteList[base].Group == 0 && spriteList[base].Number == 0)
-							err = spriteList[base].read(f, &sff.header, headerShofs32[base], bsize,
+							err = spriteList[base].read(bs, &sff.header, headerShofs32[base], bsize,
 								bxofs, prev, pl, isCharFirstSprite)
 						case 2:
-							err = spriteList[base].readV2(f, int64(bxofs), bsize)
+							err = spriteList[base].readV2(bs, int64(bxofs), bsize)
 						}
 						if err != nil {
 							return nil, nil, err
@@ -1949,12 +1987,12 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 				switch sff.header.Version[0] {
 				case 1:
 					isCharFirstSprite := char && (prev == nil || spriteList[i].Group == 0 && spriteList[i].Number == 0)
-					if err := spriteList[i].read(f, &sff.header, int64(shofs+32), size,
+					if err := spriteList[i].read(bs, &sff.header, int64(shofs+32), size,
 						xofs, prev, pl, isCharFirstSprite); err != nil {
 						return nil, nil, err
 					}
 				case 2:
-					if err := spriteList[i].readV2(f, int64(xofs), size); err != nil {
+					if err := spriteList[i].readV2(bs, int64(xofs), size); err != nil {
 						return nil, nil, err
 					}
 				}
@@ -1972,13 +2010,13 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 						}
 						// Base or shared sprites, force palette read from file (keeps shared ones in sync)
 						if spriteList[i].Group == 0 && spriteList[i].Number == 0 || palState.state%2 == 0 {
-							if pal, err := readSffv1Palette(f, read, palState.location); err != nil {
+							if pal, err := readSffv1Palette(bs, read, palState.location); err != nil {
 								return nil, nil, err
 							} else if pal != nil {
 								spriteList[i].Pal = pal
 								spriteList[i].palidx = 0 // shared
 							}
-							f.Seek(int64(xofs), 0) // reset pointer to sprite data
+							bs.Seek(int64(xofs), 0) // reset pointer to sprite data
 						} else {
 							// Unique palette, keep as is
 							spriteList[i].palidx = 1
@@ -2007,7 +2045,7 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 						for plSize == 0 && ip != plIndexOfPrevious {
 							ip = plIndexOfPrevious
 							plShofs = sff.header.FirstPaletteHeaderOffset + uint32(ip)*16
-							f.Seek(int64(plShofs)+6, 0)
+							bs.Seek(int64(plShofs)+6, 0)
 							if err := read(&plIndexOfPrevious); err != nil {
 								return nil, nil, err
 							}
@@ -2021,7 +2059,7 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 
 						// Read palette data
 						var err error
-						spriteList[i].Pal, err = sff.ReadPalette(f, int64(lofs+plXofs), plSize)
+						spriteList[i].Pal, err = sff.ReadPalette(bs, int64(lofs+plXofs), plSize)
 						if err != nil {
 							return nil, nil, err
 						}
@@ -2059,7 +2097,7 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 	var selPal []int32
 	if sff.header.Version[0] != 1 && char {
 		for i := 0; i < int(sff.header.NumberOfPalettes); i++ {
-			f.Seek(int64(sff.header.FirstPaletteHeaderOffset)+int64(i*16), 0)
+			bs.Seek(int64(sff.header.FirstPaletteHeaderOffset)+int64(i*16), 0)
 			var gn_ [3]int16
 			if err := read(gn_[:]); err != nil {
 				return nil, nil, err

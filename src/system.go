@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -4839,9 +4840,24 @@ func (s *Select) ensurePreloadWorker() {
 	}
 	s.preloadWorkerRun = true
 	s.preloadMu.Unlock()
-	SafeGo(func() {
-		s.preloadWorkerLoop()
-	})
+	// Multiple workers consume the same priority queue (selection happens
+	// under preloadMu); each item's decode is CPU-bound, so extra workers
+	// overlap decoding while the disk queues their reads. Default 2, tunable
+	// with IKEMEN_PRELOAD_WORKERS (1 restores the old single worker).
+	workers := 2
+	if v := os.Getenv("IKEMEN_PRELOAD_WORKERS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			if n > 8 {
+				n = 8
+			}
+			workers = n
+		}
+	}
+	for i := 0; i < workers; i++ {
+		SafeGo(func() {
+			s.preloadWorkerLoop()
+		})
+	}
 }
 
 func (s *Select) ensureCharPreloadSlot(ref int) {
