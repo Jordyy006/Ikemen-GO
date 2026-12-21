@@ -59,8 +59,8 @@ float glslMod(float x, float y) { return x - y * floor(x / y); }
 
 float3 rgb2hsv(float3 c) {
 	float4 K = float4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-	float4 p = lerp(float4(c.bg, K.wz), float4(c.gb, K.xy), step(c.b, c.g));
-	float4 q = lerp(float4(c.r, p.yzx), float4(p.xyw, c.r), step(c.g, c.b));
+	float4 p = lerp(float4(c.b, c.g, K.w, K.z), float4(c.g, c.b, K.x, K.y), step(c.b, c.g));
+	float4 q = lerp(float4(c.r, p.y, p.z, p.x), float4(p.x, p.y, p.w, c.r), step(c.g, c.b));
 	float d = q.x - min(q.w, q.y);
 	float e = 1.0e-10;
 	return float3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
@@ -82,7 +82,7 @@ float4 PSMain(float4 spos : SV_POSITION, float2 texcoord : TEXCOORD0) : SV_TARGE
 	float4 c;
 	float3 neg_base = float3(1.0, 1.0, 1.0);
 	float3 final_add = add;
-	float4 final_mul = float4(mult, alpha);
+	float4 final_mul = float4(mult.x, mult.y, mult.z, alpha);
 
 	if (isFlat != 0) {
 		c = tint;
