@@ -189,6 +189,8 @@ options.t_itemname = {
 			--modifyGameOption('Video.Framerate', 60)
 			modifyGameOption('Video.VSync', 1)
 			modifyGameOption('Video.MSAA', 0)
+			modifyGameOption('Video.RecordVideo', false)
+			toggleVideoRecording(false)
 			--modifyGameOption('Video.WindowCentered', true)
 			modifyGameOption('Video.ExternalShaders', {})
 			modifyGameOption('Video.WindowScaleMode', true)
@@ -886,6 +888,22 @@ options.t_itemname = {
 		end
 		return true
 	end,
+	--Record video
+	['recordvideo'] = function(t, item, cursorPosY, moveTxt)
+		if getInput(-1, motif.option_info.menu.add.key, motif.option_info.menu.subtract.key, motif.option_info.menu.done.key) then
+			sndPlay(motif.Snd, motif.option_info.cursor.move.snd[1], motif.option_info.cursor.move.snd[2])
+			if gameOption('Video.RecordVideo') then
+				modifyGameOption('Video.RecordVideo', false)
+				toggleVideoRecording(false)
+			else
+				modifyGameOption('Video.RecordVideo', true)
+				toggleVideoRecording(true)
+			end
+			t.items[item].vardisplay = options.t_vardisplay['recordvideo']()
+			options.modified = true
+		end
+		return true
+	end,
 	--Window scaling mode
 	['windowscalemode'] = function(t, item, cursorPosY, moveTxt)
 		if getInput(-1, motif.option_info.menu.add.key, motif.option_info.menu.subtract.key, motif.option_info.menu.done.key) then
@@ -1526,6 +1544,9 @@ options.t_vardisplay = {
 	end,
 	['msaa'] = function()
 		return options.f_definedDisplay(gameOption('Video.MSAA'), {[0] = motif.option_info.menu.valuename.disabled}, gameOption('Video.MSAA') .. 'x')
+	end,
+	['recordvideo'] = function()
+		return options.f_boolDisplay(gameOption('Video.RecordVideo'))
 	end,
 	['panningrange'] = function()
 		return gameOption('Sound.PanningRange') .. '%'

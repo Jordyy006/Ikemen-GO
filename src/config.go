@@ -166,6 +166,8 @@ type Config struct {
 		EnableModelShadow        bool     `ini:"EnableModelShadow"`
 		ImageSuballocThresholdKB int      `ini:"ImageSuballocThresholdKB"` // ≤ this (KB) suballocated; 0 to disable
 		ImageSuballocBlockSizeMB int      `ini:"ImageSuballocBlockSizeMB"` // block size (MB) for suballocation pool
+		RecordVideo              bool     `ini:"RecordVideo"`              // start recording an AVI at launch (F9 toggles)
+		RecordScale              float32  `ini:"RecordScale"`              // recording resolution scale (0.1-1.0, 1 = full)
 	} `ini:"Video"`
 	Sound struct {
 		SampleRate           int32   `ini:"SampleRate"`

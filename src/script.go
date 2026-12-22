@@ -7792,6 +7792,24 @@ func systemScriptInit(l *lua.LState) {
 		sys.window.SetSwapInterval(sys.cfg.Video.VSync)
 		return 0
 	})
+	luaRegister(l, "toggleVideoRecording", func(l *lua.LState) int {
+		/*Toggle video recording to an MJPEG AVI.
+		The recording is saved automatically to `save/video_YYYYMMDD_HHMMSS.avi`
+		(or `Config.ScreenshotFolder` when set).
+		@function toggleVideoRecording
+		@tparam[opt] boolean state If provided, starts (`true`) or stops (`false`) recording; otherwise toggles it.
+		function toggleVideoRecording(state) end*/
+		if !nilArg(l, 1) {
+			if boolArg(l, 1) {
+				startVideoRecording(autoVideoRecordPath())
+			} else {
+				stopVideoRecording()
+			}
+		} else {
+			toggleVideoRecording()
+		}
+		return 0
+	})
 	luaRegister(l, "toggleWireframeDisplay", func(*lua.LState) int {
 		/*Toggle wireframe rendering mode (debug only).
 		@function toggleWireframeDisplay

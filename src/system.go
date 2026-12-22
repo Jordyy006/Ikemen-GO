@@ -467,14 +467,9 @@ func (s *System) init(w, h int32) *lua.LState {
 	Logcat("Check B: Initializing GFX")
 	gfx.Init()
 	if path, ok := s.cmdFlags["-recordvideo"]; ok && path != "" {
-		w, h := s.window.GetSize()
-		rec, err := NewAVIRecorder(path, w, h, 60)
-		if err != nil {
-			LogMessage("Video recording disabled: %v", err)
-		} else {
-			videoRecorder = rec
-			LogMessage("Recording video to %s (%dx%d @ 60 fps)", path, w, h)
-		}
+		startVideoRecording(path)
+	} else if s.cfg.Video.RecordVideo {
+		startVideoRecording(autoVideoRecordPath())
 	}
 	s.window.SetSwapInterval(s.cfg.Video.VSync) // VSync must be set after Init(), or our config.ini will be ignored
 
@@ -545,12 +540,7 @@ func (s *System) init(w, h int32) *lua.LState {
 }
 
 func (s *System) shutdown() {
-	if videoRecorder != nil {
-		if err := videoRecorder.Close(); err != nil {
-			LogMessage("Video recording close failed: %v", err)
-		}
-		videoRecorder = nil
-	}
+	stopVideoRecording()
 	if !sys.gameEnd {
 		sys.gameEnd = true
 	}

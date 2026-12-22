@@ -31,6 +31,7 @@ const (
 	KeyEnter      = sdl.K_RETURN
 	KeyInsert     = sdl.K_INSERT
 	KeyF5         = sdl.K_F5
+	KeyF9         = sdl.K_F9
 	KeyF12        = sdl.K_F12
 	KeyPause      = sdl.K_PAUSE
 	KeyScrollLock = sdl.K_SCROLLLOCK
