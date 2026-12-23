@@ -648,10 +648,11 @@ type Renderer_D3D11 struct {
 	rtW        int32
 	rtH        int32
 
-	// Pre-Present snapshot of the back buffer (screenshot source).
-	snap  unsafe.Pointer
-	snapW int32
-	snapH int32
+	// Pre-Present snapshot of the back buffer (screenshot/video source).
+	snap      unsafe.Pointer
+	snapW     int32
+	snapH     int32
+	snapFresh bool // snap holds this frame's content
 
 	blitVS    unsafe.Pointer
 	blitPS    unsafe.Pointer
@@ -1098,9 +1099,14 @@ func (r *Renderer_D3D11) Await() {
 		return
 	}
 	syscall.SyscallN(r.ctx.Vtbl.Flush, r.ctxPtr())
-	// GL33 uses gl.Finish(): block until the GPU is idle so the next frame
-	// (and deferred screenshot reads) start from a settled command queue.
-	r.waitIdle()
+	// With vsync on, Present already blocks until vblank, so at most one
+	// frame is queued: the CPU can start building the next frame while the
+	// GPU finishes the current one. Without vsync nothing throttles the
+	// queue, so block until the GPU is idle to keep input latency low
+	// (GL33 uses gl.Finish() for the same reason).
+	if r.vsync <= 0 {
+		r.waitIdle()
+	}
 }
 
 // waitIdle blocks until the device context queue is empty (event query).
@@ -1252,9 +1258,15 @@ func (r *Renderer_D3D11) presentFrame() {
 	syscall.SyscallN(r.ctx.Vtbl.PSSetSamplers, ctx, 0, 1, uintptr(unsafe.Pointer(&samp)))
 	syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(d3dPrimitiveTopologyTriangleStrip))
 	syscall.SyscallN(r.ctx.Vtbl.Draw, ctx, 4, 0)
-	// Screenshot source: snapshot the composed back buffer before Present
-	// (a DISCARD swap chain invalidates it afterwards).
-	r.snapshotBack()
+	// Screenshot/video source: snapshot the composed back buffer before
+	// Present (a DISCARD swap chain invalidates it afterwards). Skip the
+	// full-frame copy when nothing will read it back this frame.
+	if sys.isTakingScreenshot || videoRecorder != nil {
+		r.snapshotBack()
+		r.snapFresh = true
+	} else {
+		r.snapFresh = false
+	}
 	sync := r.vsync
 	if sync < 0 {
 		sync = 1
@@ -1457,11 +1469,9 @@ func (r *Renderer_D3D11) wrapTexture(width, height, depth int32, filter bool) *T
 			tx.releaseTex()
 		}
 	})
-	// GL33 creates the GL texture object immediately, so IsValid() is true
-	// right away; mirror that by allocating the D3D resource eagerly.
-	if r.dev != nil && width > 0 && height > 0 {
-		t.ensureTexture(dxgiFormatR8G8B8A8UNORM, nil, 0)
-	}
+	// The D3D texture is created lazily by ensureTexture(), once the real
+	// format is known: eager RGBA allocation here was discarded and
+	// recreated for every 8-bit sprite.
 	return t
 }
 
@@ -1519,7 +1529,7 @@ func (r *Renderer_D3D11) ReadPixels(data []uint8, width, height int) {
 		r.stagingW, r.stagingH = r.swapW, r.swapH
 	}
 	snapTex := r.snap
-	if snapTex == nil {
+	if snapTex == nil || !r.snapFresh {
 		snapTex = r.backTex
 	}
 	box := d3dBox{Left: 0, Top: 0, Front: 0, Right: uint32(r.swapW), Bottom: uint32(r.swapH), Back: 1}
