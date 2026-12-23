@@ -215,6 +215,9 @@ func (fr *FontRenderer_D3D11) uploadFontCB() {
 }
 
 func (fr *FontRenderer_D3D11) setFontPipeline() {
+	if r, ok := gfx.(*Renderer_D3D11); ok {
+		defer r.invalidateBindings()
+	}
 	rd := fr.r
 	if rd == nil {
 		return
@@ -343,6 +346,9 @@ func (f *Font_D3D11) Printf(x, y float32, xscl, yscl float32, spacingXAdd float3
 }
 
 func (f *Font_D3D11) renderGlyphBatch(vertices []float32, atlasID int) {
+	if r, ok := gfx.(*Renderer_D3D11); ok {
+		defer r.invalidateBindings()
+	}
 	fr := gfxFont.(*FontRenderer_D3D11)
 	rd := fr.r
 	if rd == nil || fr.vb == nil || len(vertices) == 0 {

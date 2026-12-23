@@ -624,7 +624,23 @@ type d3dBlendKey struct {
 	enable bool
 }
 
+// d3dBound mirrors what is currently bound on the immediate context, so that
+// bindCommon only issues the calls that change something.
+type d3dBound struct {
+	pipeline bool // shaders, input layout and constant buffers
+	srvOK    [8]bool
+	srv      [8]unsafe.Pointer
+	samp     [8]unsafe.Pointer
+	rast     unsafe.Pointer
+	blend    unsafe.Pointer
+	vb, ib   unsafe.Pointer
+	topology uint32
+}
+
 type Renderer_D3D11 struct {
+	bound      d3dBound
+	latencySet bool // DXGI queue limited to one frame
+
 	dev     *d3dDevice
 	ctx     *d3dContext
 	factory *dxgiFactory
@@ -764,6 +780,7 @@ func (r *Renderer_D3D11) Init() {
 	r.swap = swap
 	r.swapW, r.swapH = int32(ww), int32(wh)
 	r.createRTV()
+	r.latencySet = d3dSetMaxFrameLatency(dev, 1)
 
 	// Shaders (prefer shader model 5.0, fall back to 4.0).
 	var vsBytes, psBytes []byte
@@ -1041,6 +1058,8 @@ func (r *Renderer_D3D11) recreateRT(width, height int32) {
 }
 
 func (r *Renderer_D3D11) BeginFrame(clearColor bool) {
+	// Changing render targets can unbind SRVs behind our back.
+	r.invalidateBindings()
 	ww, wh := sys.window.GetSize()
 	if ww > 0 && wh > 0 && (int32(ww) != r.swapW || int32(wh) != r.swapH) {
 		if r.rtv != nil {
@@ -1099,12 +1118,9 @@ func (r *Renderer_D3D11) Await() {
 		return
 	}
 	syscall.SyscallN(r.ctx.Vtbl.Flush, r.ctxPtr())
-	// With vsync on, Present already blocks until vblank, so at most one
-	// frame is queued: the CPU can start building the next frame while the
-	// GPU finishes the current one. Without vsync nothing throttles the
-	// queue, so block until the GPU is idle to keep input latency low
-	// (GL33 uses gl.Finish() for the same reason).
-	if r.vsync <= 0 {
+	// DXGI limits the queue to one frame (see Init), with or without vsync.
+	// Only fall back to a full GPU wait if that limit could not be set.
+	if !r.latencySet {
 		r.waitIdle()
 	}
 }
@@ -1211,6 +1227,7 @@ func (r *Renderer_D3D11) ensureBlit() {
 // presentFrame resolves the intermediate render target onto the swap chain,
 // snapshots the back buffer for screenshots, then presents.
 func (r *Renderer_D3D11) presentFrame() {
+	defer r.invalidateBindings()
 	if !r.warnedPost && len(sys.cfg.Video.ExternalShaders) > 0 {
 		r.warnedPost = true
 		LogMessage("[D3D11] external GLSL post-processing shaders are not supported in v1")
@@ -1789,41 +1806,68 @@ func (r *Renderer_D3D11) uploadCB() {
 	r.cbDirty = false
 }
 
+// invalidateBindings must be called after any code path that changes context
+// state behind bindCommon's back (blit, font pipeline, render target change).
+func (r *Renderer_D3D11) invalidateBindings() {
+	r.bound = d3dBound{}
+}
+
 func (r *Renderer_D3D11) bindCommon() {
 	r.uploadCB()
 	ctx := r.ctxPtr()
-	syscall.SyscallN(r.ctx.Vtbl.VSSetShader, ctx, uintptr(r.vs), 0, 0)
-	syscall.SyscallN(r.ctx.Vtbl.PSSetShader, ctx, uintptr(r.ps), 0, 0)
-	syscall.SyscallN(r.ctx.Vtbl.IASetInputLayout, ctx, uintptr(r.layout))
-	syscall.SyscallN(r.ctx.Vtbl.VSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.cb)))
-	syscall.SyscallN(r.ctx.Vtbl.PSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.cb)))
+	if !r.bound.pipeline {
+		syscall.SyscallN(r.ctx.Vtbl.VSSetShader, ctx, uintptr(r.vs), 0, 0)
+		syscall.SyscallN(r.ctx.Vtbl.PSSetShader, ctx, uintptr(r.ps), 0, 0)
+		syscall.SyscallN(r.ctx.Vtbl.IASetInputLayout, ctx, uintptr(r.layout))
+		syscall.SyscallN(r.ctx.Vtbl.VSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.cb)))
+		syscall.SyscallN(r.ctx.Vtbl.PSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.cb)))
+		r.bound.pipeline = true
+	}
 	// Textures + samplers per slot.
 	for i := 0; i < 8; i++ {
-		var srv unsafe.Pointer
-		var samp unsafe.Pointer
+		var srv, samp unsafe.Pointer
 		if t := r.boundTex[i]; t != nil {
 			srv = t.srv
 			samp = t.ensureSampler()
 		}
-		syscall.SyscallN(r.ctx.Vtbl.PSSetShaderResources, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&srv)))
-		syscall.SyscallN(r.ctx.Vtbl.PSSetSamplers, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&samp)))
+		if r.bound.srvOK[i] && r.bound.srv[i] == srv && r.bound.samp[i] == samp {
+			continue
+		}
+		r.bound.srvOK[i], r.bound.srv[i], r.bound.samp[i] = true, srv, samp
+		syscall.SyscallN(r.ctx.Vtbl.PSSetShaderResources, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&r.bound.srv[i])))
+		syscall.SyscallN(r.ctx.Vtbl.PSSetSamplers, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&r.bound.samp[i])))
 	}
 	// Rasterizer (scissor).
 	rast := r.rasterNoSc
 	if r.scissorOn {
 		rast = r.rasterSc
 	}
-	if rast != nil {
+	if rast != nil && rast != r.bound.rast {
 		syscall.SyscallN(r.ctx.Vtbl.RSSetState, ctx, uintptr(rast))
+		r.bound.rast = rast
 	}
 	// Blend state.
 	if !r.blendSet {
 		r.curBlendKey = d3dBlendKey{enable: false}
 		r.blendSet = true
 	}
-	bs := r.blendStateFor(r.curBlendKey)
-	if bs != nil {
+	if bs := r.blendStateFor(r.curBlendKey); bs != nil && bs != r.bound.blend {
 		syscall.SyscallN(r.ctx.Vtbl.OMSetBlendState, ctx, uintptr(bs), 0, 0xFFFFFFFF)
+		r.bound.blend = bs
+	}
+}
+
+func (r *Renderer_D3D11) bindGeometry(topology uint32) {
+	ctx := r.ctxPtr()
+	if r.bound.vb != r.vb {
+		stride, offset := uint32(16), uint32(0)
+		syscall.SyscallN(r.ctx.Vtbl.IASetVertexBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.vb)),
+			uintptr(unsafe.Pointer(&stride)), uintptr(unsafe.Pointer(&offset)))
+		r.bound.vb = r.vb
+	}
+	if r.bound.topology != topology {
+		syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(topology))
+		r.bound.topology = topology
 	}
 }
 
@@ -1832,13 +1876,8 @@ func (r *Renderer_D3D11) RenderQuad() {
 		return
 	}
 	r.bindCommon()
-	ctx := r.ctxPtr()
-	stride := uint32(16)
-	offset := uint32(0)
-	syscall.SyscallN(r.ctx.Vtbl.IASetVertexBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.vb)),
-		uintptr(unsafe.Pointer(&stride)), uintptr(unsafe.Pointer(&offset)))
-	syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(d3dPrimitiveTopologyTriangleStrip))
-	syscall.SyscallN(r.ctx.Vtbl.Draw, ctx, 4, 0)
+	r.bindGeometry(d3dPrimitiveTopologyTriangleStrip)
+	syscall.SyscallN(r.ctx.Vtbl.Draw, r.ctxPtr(), 4, 0)
 }
 
 func (r *Renderer_D3D11) RenderElements(mode PrimitiveMode, count, offset int) {
@@ -1846,13 +1885,12 @@ func (r *Renderer_D3D11) RenderElements(mode PrimitiveMode, count, offset int) {
 		return
 	}
 	r.bindCommon()
+	r.bindGeometry(d3d11TopologyFor(mode))
 	ctx := r.ctxPtr()
-	stride := uint32(16)
-	voff := uint32(0)
-	syscall.SyscallN(r.ctx.Vtbl.IASetVertexBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.vb)),
-		uintptr(unsafe.Pointer(&stride)), uintptr(unsafe.Pointer(&voff)))
-	syscall.SyscallN(r.ctx.Vtbl.IASetIndexBuffer, ctx, uintptr(r.ib), uintptr(42), 0) // DXGI_FORMAT_R32_UINT
-	syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(d3d11TopologyFor(mode)))
+	if r.bound.ib != r.ib {
+		syscall.SyscallN(r.ctx.Vtbl.IASetIndexBuffer, ctx, uintptr(r.ib), uintptr(42), 0) // DXGI_FORMAT_R32_UINT
+		r.bound.ib = r.ib
+	}
 	syscall.SyscallN(r.ctx.Vtbl.DrawIndexed, ctx, uintptr(uint32(count)), uintptr(uint32(offset/4)), 0)
 }
 
@@ -1902,3 +1940,22 @@ func (r *Renderer_D3D11) SetVSync(interval int) {
 }
 
 func (r *Renderer_D3D11) NewWorkerThread() bool { return false }
+
+// d3dSetMaxFrameLatency limits how many frames DXGI may queue (default: 3).
+func d3dSetMaxFrameLatency(dev *d3dDevice, frames uint32) bool {
+	// IID_IDXGIDevice1 {77db970f-6276-48ba-ba28-070143b4392c}
+	iid := [16]byte{0x0f, 0x97, 0xdb, 0x77, 0x76, 0x62, 0xba, 0x48,
+		0xba, 0x28, 0x07, 0x01, 0x43, 0xb4, 0x39, 0x2c}
+	type dxgiDevice1 struct{ vtbl *[14]uintptr }
+	var dd *dxgiDevice1
+	unk := (*d3dObject)(unsafe.Pointer(dev))
+	hr, _, _ := syscall.SyscallN(unk.Vtbl.QueryInterface, uintptr(unsafe.Pointer(dev)),
+		uintptr(unsafe.Pointer(&iid[0])), uintptr(unsafe.Pointer(&dd)))
+	if !hrOK(hr) || dd == nil {
+		return false
+	}
+	// Slot 12 = IDXGIDevice1::SetMaximumFrameLatency, slot 2 = Release.
+	hr, _, _ = syscall.SyscallN(dd.vtbl[12], uintptr(unsafe.Pointer(dd)), uintptr(frames))
+	syscall.SyscallN(dd.vtbl[2], uintptr(unsafe.Pointer(dd)))
+	return hrOK(hr)
+}
