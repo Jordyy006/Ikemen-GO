@@ -3,6 +3,7 @@ package main
 import (
 	"arena"
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -174,6 +175,7 @@ var sys = System{
 	stageLocalcoords: make(map[string][2]int32),
 	commandLine:      make(chan string),
 	mainThreadTask:   make(chan func(), 65536),
+	taskTokens:       make(chan struct{}, 128),
 	workpal:          make([]uint32, 256),
 	saveState:        NewGameState(),
 	statePool:        NewGameStatePool(),
@@ -287,6 +289,9 @@ type System struct {
 	clsnDisplay         bool
 	lifebarHide         bool
 	mainThreadTask      chan func()
+	taskTokens          chan struct{} // bounds worker-queued pixel uploads
+	mainGoroutineID     uint64
+	memStatsEnabled     bool
 	workpal             []uint32
 	workBe              []BytecodeExp
 	timerCount          []int32
@@ -377,6 +382,34 @@ func isRunningInsideAppBundle(exePath string) bool {
 // Initialize stuff, this is called after the config int at main.go
 func (s *System) init(w, h int32) *lua.LState {
 	var err error
+
+	s.mainGoroutineID = currentGoroutineID()
+	s.memStatsEnabled = os.Getenv("IKEMEN_MEMSTATS") != ""
+	if v := os.Getenv("IKEMEN_TASK_QUEUE"); v != "" {
+		if n, e := strconv.Atoi(v); e == nil && n > 0 {
+			if n > 1024 {
+				n = 1024
+			}
+			s.taskTokens = make(chan struct{}, n)
+		}
+	}
+
+	if s.memStatsEnabled {
+		go func() {
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				LogMessage("[memstats] HeapAlloc=%.1fMB HeapSys=%.1fMB HeapInuse=%.1fMB Stack=%.1fMB "+
+					"tasks=%d tokens=%d goroutines=%d preloadWorkers=%s",
+					float64(m.HeapAlloc)/(1024*1024), float64(m.HeapSys)/(1024*1024),
+					float64(m.HeapInuse)/(1024*1024), float64(m.StackInuse)/(1024*1024),
+					len(s.mainThreadTask), len(s.taskTokens), runtime.NumGoroutine(),
+					os.Getenv("IKEMEN_PRELOAD_WORKERS"))
+			}
+		}()
+	}
 
 	s.setGameSize(w, h)
 	for i := range sys.cgi {
@@ -821,11 +854,42 @@ func (s *System) eventUpdate() bool {
 	return !s.gameEnd
 }
 
+// currentGoroutineID parses the goroutine id from a short stack capture.
+// Used only to route texture uploads: the main thread must never block waiting
+// for a token that only it can release, while background workers must block
+// instead of piling up decoded pixel buffers in mainThreadTask.
+func currentGoroutineID() uint64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	b := buf[10:n] // after "goroutine "
+	if i := bytes.IndexByte(b, ' '); i > 0 {
+		v, _ := strconv.ParseUint(string(b[:i]), 10, 64)
+		return v
+	}
+	return 0
+}
+
+// queuePixelTask enqueues a closure that owns decoded pixel data.
+// Workers wait for a token so at most cap(taskTokens) uploads are in flight;
+// the main thread sends directly and drains on its next runMainThreadTask().
+func (s *System) queuePixelTask(f func()) {
+	if currentGoroutineID() == s.mainGoroutineID {
+		s.mainThreadTask <- f
+		return
+	}
+	s.taskTokens <- struct{}{}
+	s.mainThreadTask <- f
+}
+
 func (s *System) runMainThreadTask() {
 	for {
 		select {
 		case f := <-s.mainThreadTask:
 			f()
+			select {
+			case s.taskTokens <- struct{}{}:
+			default:
+			}
 		default:
 			return
 		}

@@ -1482,9 +1482,9 @@ func (r *Renderer_D3D11) wrapTexture(width, height, depth int32, filter bool) *T
 	t := &Texture_D3D11{r: r, width: width, height: height, depth: depth, filter: filter}
 	runtime.SetFinalizer(t, func(tx *Texture_D3D11) {
 		// D3D11 is not thread-safe: release on the main thread like GL33.
-		sys.mainThreadTask <- func() {
+		sys.queuePixelTask(func() {
 			tx.releaseTex()
-		}
+		})
 	})
 	// The D3D texture is created lazily by ensureTexture(), once the real
 	// format is known: eager RGBA allocation here was discarded and

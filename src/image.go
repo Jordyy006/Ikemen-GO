@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"image/draw"
 	"image/png"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"unsafe"
 )
 
@@ -872,10 +874,10 @@ func (s *Sprite) SetPxl(px []byte) {
 	if int64(len(px)) != int64(s.Size[0])*int64(s.Size[1]) {
 		return
 	}
-	sys.mainThreadTask <- func() {
+	sys.queuePixelTask(func() {
 		s.Tex = gfx.newTexture(int32(s.Size[0]), int32(s.Size[1]), 8, false)
 		s.Tex.SetData(px)
-	}
+	})
 }
 
 func (s *Sprite) SetRaw(data []byte, sprWidth int32, sprHeight int32, sprDepth int32) {
@@ -889,10 +891,10 @@ func (s *Sprite) SetRaw(data []byte, sprWidth int32, sprHeight int32, sprDepth i
 			}
 		}
 	}
-	sys.mainThreadTask <- func() {
+	sys.queuePixelTask(func() {
 		s.Tex = gfx.newTexture(sprWidth, sprHeight, sprDepth, sys.cfg.Video.RGBSpriteBilinearFilter)
 		s.Tex.SetData(data)
-	}
+	})
 }
 
 func (s *Sprite) readHeader(r io.Reader, ofs, size *uint32, link *uint16) error {
@@ -1424,10 +1426,75 @@ func (s *Sprite) readV2(f io.ReadSeeker, offset int64, datasize uint32) error {
 	return nil
 }
 
+// Palette textures are shared across sprites with identical palettes. A
+// bounded ring keeps this cache from growing during long sessions; evicted
+// textures are released by the renderer's finalizer.
+const maxSharedPalTex = 2048
+
+type palTexKey struct {
+	fwd, rev uint64
+	n        int
+}
+
+type palTexCacheEntry struct {
+	key palTexKey
+	tex Texture
+}
+
+var (
+	palTexMu    sync.Mutex
+	palTexRing  [maxSharedPalTex]palTexCacheEntry
+	palTexCount int
+	palTexNext  int
+	palTexMap   = make(map[palTexKey]Texture, maxSharedPalTex)
+)
+
+func sharedPalTex(pal []uint32, create func() Texture) Texture {
+	var k palTexKey
+	k.n = len(pal)
+	h1 := fnv.New64a()
+	h2 := fnv.New64a()
+	var b [4]byte
+	for _, c := range pal {
+		binary.LittleEndian.PutUint32(b[:], c)
+		_, _ = h1.Write(b[:])
+	}
+	for i := len(pal) - 1; i >= 0; i-- {
+		binary.LittleEndian.PutUint32(b[:], pal[i])
+		_, _ = h2.Write(b[:])
+	}
+	k.fwd, k.rev = h1.Sum64(), h2.Sum64()
+
+	palTexMu.Lock()
+	defer palTexMu.Unlock()
+	if tx, ok := palTexMap[k]; ok {
+		return tx
+	}
+	tx := create()
+	if tx == nil {
+		return nil
+	}
+	if palTexCount == maxSharedPalTex {
+		old := palTexRing[palTexNext]
+		delete(palTexMap, old.key)
+		palTexRing[palTexNext] = palTexCacheEntry{key: k, tex: tx}
+		palTexNext = (palTexNext + 1) % maxSharedPalTex
+	} else {
+		palTexRing[palTexNext] = palTexCacheEntry{key: k, tex: tx}
+		palTexNext = (palTexNext + 1) % maxSharedPalTex
+		palTexCount++
+	}
+	palTexMap[k] = tx
+	return tx
+}
+
 // Update the cached palette for the sprite then return it
 // Next time the sprite is drawn, it will only need a new texture if the reference changed
 // This should always be called when updating a PalTex
 func (s *Sprite) CachePalTex(pal []uint32) Texture {
+	if len(pal) == 0 {
+		return nil
+	}
 	match := true
 	if s.PalTex == nil || len(pal) != len(s.paltemp) {
 		match = false
@@ -1439,15 +1506,10 @@ func (s *Sprite) CachePalTex(pal []uint32) Texture {
 			}
 		}
 	}
-	// If cached texture doesn't match, update or replace it
 	if !match {
-		// Previously we were always generating a new texture in this branch
-		if s.PalTex == nil {
-			s.PalTex = NewTextureFromPalette(pal)
-		} else {
-			s.PalTex.SetData(Pal32ToBytes(pal))
-		}
-		// Update cache reference for the next comparison
+		// Shared textures are immutable: when a palette changes we look up
+		// (or create) the texture for the new palette instead of mutating it.
+		s.PalTex = sharedPalTex(pal, func() Texture { return NewTextureFromPalette(pal) })
 		s.paltemp = append([]uint32{}, pal...)
 	}
 	return s.PalTex
