@@ -200,9 +200,9 @@ func (r *Renderer_GL33) generateTexture(width, height, depth int32, filter bool)
 	}
 
 	runtime.SetFinalizer(tex, func(t *Texture_GL33) {
-		sys.mainThreadTask <- func() {
+		sys.queuePixelTask(func() {
 			gl.DeleteTextures(1, &t.handle)
-		}
+		})
 	})
 
 	return tex

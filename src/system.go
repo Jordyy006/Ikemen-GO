@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"runtime/pprof"
 	"sort"
 	"strconv"
@@ -175,7 +176,7 @@ var sys = System{
 	stageList:        make(map[int32]*Stage),
 	stageLocalcoords: make(map[string][2]int32),
 	commandLine:      make(chan string),
-	mainThreadTask:   make(chan func(), 65536),
+	mainThreadTask:   make(chan func(), 1024),
 	taskTokens:       make(chan struct{}, 128),
 	workpal:          make([]uint32, 256),
 	saveState:        NewGameState(),
@@ -386,6 +387,34 @@ func (s *System) init(w, h int32) *lua.LState {
 
 	s.mainGoroutineID = currentGoroutineID()
 	s.memStatsEnabled = os.Getenv("IKEMEN_MEMSTATS") != ""
+	if v := os.Getenv("IKEMEN_GCPERCENT"); v != "" {
+		if n, e := strconv.Atoi(v); e == nil && n >= 10 && n <= 400 {
+			debug.SetGCPercent(n)
+		}
+	}
+	if v := os.Getenv("IKEMEN_MEMLIMIT"); v != "" {
+		if n, e := strconv.Atoi(v); e == nil && n > 0 {
+			debug.SetMemoryLimit(int64(n) << 20)
+		}
+	}
+	// After boot preloading, return GC headroom to the OS. Long-lived
+	// Go heap peaks (thousands of palettes, scripts) otherwise leave
+	// hundreds of MB of HeapSys resident even when live data is small.
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		freed := false
+		for range ticker.C {
+			if freed {
+				continue
+			}
+			if s.loader.state == LS_Complete && s.sel.AllPreloadsReady() {
+				freed = true
+				debug.FreeOSMemory()
+				LogMessage("[mem] FreeOSMemory after preload")
+			}
+		}
+	}()
 	if v := os.Getenv("IKEMEN_TASK_QUEUE"); v != "" {
 		if n, e := strconv.Atoi(v); e == nil && n > 0 {
 			if n > 1024 {
@@ -420,6 +449,7 @@ func (s *System) init(w, h int32) *lua.LState {
 
 	if s.memStatsEnabled {
 		go func() {
+			stuck := 0
 			ticker := time.NewTicker(5 * time.Second)
 			defer ticker.Stop()
 			for range ticker.C {
@@ -431,6 +461,16 @@ func (s *System) init(w, h int32) *lua.LState {
 					float64(m.HeapInuse)/(1024*1024), float64(m.StackInuse)/(1024*1024),
 					len(s.mainThreadTask), len(s.taskTokens), runtime.NumGoroutine(),
 					os.Getenv("IKEMEN_PRELOAD_WORKERS"))
+				if len(s.mainThreadTask) >= cap(s.mainThreadTask) {
+					stuck++
+					if stuck == 2 {
+						buf := make([]byte, 1<<20)
+						n := runtime.Stack(buf, true)
+						LogMessage("[memstats] TASK QUEUE FULL, stacks:\n%s", buf[:n])
+					}
+				} else {
+					stuck = 0
+				}
 			}
 		}()
 	}
@@ -911,7 +951,7 @@ func (s *System) runMainThreadTask() {
 		case f := <-s.mainThreadTask:
 			f()
 			select {
-			case s.taskTokens <- struct{}{}:
+			case <-s.taskTokens:
 			default:
 			}
 		default:
@@ -6534,8 +6574,7 @@ func (l *Loader) prepareTurnsFaces(pn int, fa *FightScreenFace, nm *FightScreenN
 				spr.Pal = make([]uint32, len(srcPal))
 				copy(spr.Pal, srcPal)
 
-				spr.paltemp = make([]uint32, len(srcPal))
-				copy(spr.paltemp, srcPal)
+				spr.palHash = paletteHash(srcPal)
 
 				// Force lazy loading for a unique recolored texture
 				spr.PalTex = nil

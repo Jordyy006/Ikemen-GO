@@ -338,6 +338,9 @@ func loadFntV1(filename string) (*Fnt, error) {
 				}
 			}
 			fci.img[i].Offset[0], fci.img[i].Offset[1], fci.img[i].Pal = 0, 0, p[:]
+			// shareCopy() queues texture copies; drain the bounded main
+			// thread queue so font loading cannot fill it.
+			sys.runMainThreadTask()
 		}
 	}
 	return f, nil

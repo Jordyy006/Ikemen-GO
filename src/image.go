@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
@@ -494,6 +495,7 @@ type PaletteList struct {
 	numcols       map[[2]uint16]int
 	PalTex        []Texture
 	duplicatePals map[int][]int
+	load          func(int) []uint32 // optional on-demand palette loader (lazy preload)
 }
 
 func (pl *PaletteList) init() {
@@ -503,6 +505,7 @@ func (pl *PaletteList) init() {
 	pl.numcols = make(map[[2]uint16]int)
 	pl.PalTex = nil
 	pl.duplicatePals = make(map[int][]int)
+	pl.load = nil
 }
 
 func (pl *PaletteList) SetSource(i int, p []uint32) {
@@ -539,7 +542,11 @@ func (pl *PaletteList) Get(i int) []uint32 {
 	if i < 0 || i >= len(pl.paletteMap) {
 		i = 0
 	}
-	return pl.palettes[pl.paletteMap[i]]
+	idx := pl.paletteMap[i]
+	if pl.palettes[idx] == nil && pl.load != nil {
+		pl.load(idx)
+	}
+	return pl.palettes[idx]
 }
 
 func (pl *PaletteList) Remap(source int, destination int) {
@@ -671,12 +678,19 @@ type Sprite struct {
 	palidx       int
 	rle          int
 	coldepth     byte
-	paltemp      []uint32
+	palHash      palTexKey // content hash of palette used for PalTex (no 1 KB copy per sprite)
 	PalTex       Texture
+	pending      func(*Sprite) // deferred decode + GPU upload for preloaded sprites
+	lazy         bool
+	srcFile      string
+	srcChar      bool
 	sffv1BasePal bool // SFFv1 sprite palette duplicates the base palette
 }
 
 func (s *Sprite) isBlank() bool {
+	if s.pending != nil {
+		s.ensureTex()
+	}
 	return s.Tex == nil || s.Size[0] == 0 || s.Size[1] == 0
 }
 
@@ -820,11 +834,22 @@ func (s *Sprite) shareCopy(src *Sprite) {
 		s.palidx = src.palidx
 	}
 	s.coldepth = src.coldepth
-
-	// We must defer copying the texture during the main thread
-	// Otherwise we can end up copying a nil texture over the good one or other race condition bugs
-	sys.mainThreadTask <- func() {
-		s.Tex = src.Tex
+	s.lazy = src.lazy
+	s.srcFile = src.srcFile
+	s.srcChar = src.srcChar
+	if src.lazy {
+		// Share the source's texture instead of decoding the same linked
+		// sprite twice for every character that references it.
+		s.pending = func(dst *Sprite) {
+			src.ensureTex()
+			dst.Tex = src.Tex
+		}
+	} else {
+		// We must defer copying the texture during the main thread
+		// Otherwise we can end up copying a nil texture over the good one or other race condition bugs
+		sys.mainThreadTask <- func() {
+			s.Tex = src.Tex
+		}
 	}
 
 	//s.paltemp = src.paltemp
@@ -865,6 +890,61 @@ func (s *Sprite) GetPalTex(pl *PaletteList) Texture {
 	}
 
 	return pl.PalTex[mapIdx]
+}
+
+// ensureTex decodes and uploads a preloaded sprite on first use. Compressed
+// source bytes stay in RAM until then, so characters that are never displayed
+// never allocate GPU textures. Once uploaded, the texture is kept.
+func (s *Sprite) ensureTex() {
+	if s.pending == nil {
+		return
+	}
+	fn := s.pending
+	s.pending = nil
+	fn(s)
+	if s.Tex != nil && s.srcFile != "" {
+		if tx := sharedSpriteTex(s.srcFile, s.srcChar, s.Group, s.Number, s.Tex); tx != nil {
+			s.Tex = tx
+		}
+	}
+}
+
+const maxSharedSpriteTex = 4096
+
+type spriteTexKey struct {
+	file   string
+	char   bool
+	group  uint16
+	number uint16
+}
+
+var (
+	spriteTexMu    sync.Mutex
+	spriteTexRing  [maxSharedSpriteTex]spriteTexKey
+	spriteTexCount int
+	spriteTexNext  int
+	spriteTexMap   = make(map[spriteTexKey]Texture, maxSharedSpriteTex)
+)
+
+// sharedSpriteTex deduplicates GPU textures for characters that share the
+// same SFF file. Returns an existing texture when present, otherwise stores
+// tx and returns nil.
+func sharedSpriteTex(file string, char bool, g, n uint16, tx Texture) Texture {
+	k := spriteTexKey{file: file, char: char, group: g, number: n}
+	spriteTexMu.Lock()
+	defer spriteTexMu.Unlock()
+	if old, ok := spriteTexMap[k]; ok {
+		return old
+	}
+	if spriteTexCount == maxSharedSpriteTex {
+		delete(spriteTexMap, spriteTexRing[spriteTexNext])
+	} else {
+		spriteTexCount++
+	}
+	spriteTexRing[spriteTexNext] = k
+	spriteTexNext = (spriteTexNext + 1) % maxSharedSpriteTex
+	spriteTexMap[k] = tx
+	return nil
 }
 
 func (s *Sprite) SetPxl(px []byte) {
@@ -1107,6 +1187,13 @@ func (s *Sprite) read(f io.ReadSeeker, sh *SffHeader, offset int64, datasize uin
 			}
 			pal[i] = uint32(alpha)<<24 | uint32(rgb[2])<<16 | uint32(rgb[1])<<8 | uint32(rgb[0])
 		}
+	}
+	if s.lazy {
+		// Keep the compressed PCX/RLE bytes instead of decoded pixels + GPU texture.
+		s.pending = func(dst *Sprite) {
+			dst.SetPxl(dst.RlePcxDecode(px))
+		}
+		return nil
 	}
 	s.SetPxl(s.RlePcxDecode(px))
 	return nil
@@ -1359,16 +1446,29 @@ func (s *Sprite) readV2(f io.ReadSeeker, offset int64, datasize uint32) error {
 			// Do nothing, px is already in the expected format
 		case 24, 32:
 			isRaw = true
-			s.SetRaw(px, int32(s.Size[0]), int32(s.Size[1]), int32(s.coldepth))
 		default:
 			return Error("Unknown color depth")
+		}
+		if s.lazy {
+			depth := int32(s.coldepth)
+			w, h := int32(s.Size[0]), int32(s.Size[1])
+			s.pending = func(dst *Sprite) {
+				if isRaw {
+					dst.SetRaw(px, w, h, depth)
+				} else {
+					dst.SetPxl(px)
+				}
+			}
+			return nil
+		}
+		if isRaw {
+			s.SetRaw(px, int32(s.Size[0]), int32(s.Size[1]), int32(s.coldepth))
 		}
 
 	} else {
 		f.Seek(offset+4, 0)
 		format := -s.rle
 
-		var rgba *image.RGBA
 		var rect image.Rectangle
 
 		if 2 <= format && format <= 4 {
@@ -1379,6 +1479,51 @@ func (s *Sprite) readV2(f io.ReadSeeker, offset int64, datasize uint32) error {
 			if _, err := io.ReadFull(f, px); err != nil {
 				return err
 			}
+			if s.lazy {
+				s.pending = func(dst *Sprite) {
+					var decoded []byte
+					switch format {
+					case 2:
+						decoded = dst.Rle8Decode(px)
+					case 3:
+						decoded = dst.Rle5Decode(px)
+					case 4:
+						decoded = dst.Lz5Decode(px)
+					}
+					dst.SetPxl(decoded)
+				}
+				return nil
+			}
+		} else if s.lazy && (format == 10 || format == 11 || format == 12) {
+			// Keep the compressed PNG bytes until the sprite is first drawn.
+			n := int64(datasize)
+			if n > 4 {
+				n -= 4
+			}
+			pngData := make([]byte, n)
+			if _, err := io.ReadFull(f, pngData); err != nil {
+				return err
+			}
+			s.pending = func(dst *Sprite) {
+				img, err := png.Decode(bytes.NewReader(pngData))
+				if err != nil {
+					return
+				}
+				if format == 10 {
+					if pi, ok := img.(*image.Paletted); ok {
+						dst.SetPxl(pi.Pix)
+					}
+					return
+				}
+				r := img.Bounds()
+				out, ok := img.(*image.RGBA)
+				if !ok {
+					out = image.NewRGBA(r)
+					draw.Draw(out, r, img, r.Min, draw.Src)
+				}
+				dst.SetRaw(out.Pix, int32(r.Max.X-r.Min.X), int32(r.Max.Y-r.Min.Y), 32)
+			}
+			return nil
 		}
 
 		switch format {
@@ -1398,7 +1543,6 @@ func (s *Sprite) readV2(f io.ReadSeeker, offset int64, datasize uint32) error {
 				px = pi.Pix
 			}
 		case 11, 12:
-			var ok bool = false
 			isRaw = true
 
 			// Decode PNG image to RGBA
@@ -1408,7 +1552,7 @@ func (s *Sprite) readV2(f io.ReadSeeker, offset int64, datasize uint32) error {
 			}
 
 			rect = img.Bounds()
-			rgba, ok = img.(*image.RGBA)
+			rgba, ok := img.(*image.RGBA)
 
 			if !ok {
 				rgba = image.NewRGBA(rect)
@@ -1449,7 +1593,7 @@ var (
 	palTexMap   = make(map[palTexKey]Texture, maxSharedPalTex)
 )
 
-func sharedPalTex(pal []uint32, create func() Texture) Texture {
+func paletteHash(pal []uint32) palTexKey {
 	var k palTexKey
 	k.n = len(pal)
 	h1 := fnv.New64a()
@@ -1464,7 +1608,14 @@ func sharedPalTex(pal []uint32, create func() Texture) Texture {
 		_, _ = h2.Write(b[:])
 	}
 	k.fwd, k.rev = h1.Sum64(), h2.Sum64()
+	return k
+}
 
+func sharedPalTex(pal []uint32, create func() Texture) Texture {
+	return sharedPalTexWithKey(paletteHash(pal), create)
+}
+
+func sharedPalTexWithKey(k palTexKey, create func() Texture) Texture {
 	palTexMu.Lock()
 	defer palTexMu.Unlock()
 	if tx, ok := palTexMap[k]; ok {
@@ -1495,22 +1646,12 @@ func (s *Sprite) CachePalTex(pal []uint32) Texture {
 	if len(pal) == 0 {
 		return nil
 	}
-	match := true
-	if s.PalTex == nil || len(pal) != len(s.paltemp) {
-		match = false
-	} else {
-		for i := range pal {
-			if pal[i] != s.paltemp[i] {
-				match = false
-				break
-			}
-		}
-	}
-	if !match {
+	k := paletteHash(pal)
+	if s.PalTex == nil || s.palHash != k {
 		// Shared textures are immutable: when a palette changes we look up
 		// (or create) the texture for the new palette instead of mutating it.
-		s.PalTex = sharedPalTex(pal, func() Texture { return NewTextureFromPalette(pal) })
-		s.paltemp = append([]uint32{}, pal...)
+		s.PalTex = sharedPalTexWithKey(k, func() Texture { return NewTextureFromPalette(pal) })
+		s.palHash = k
 	}
 	return s.PalTex
 }
@@ -1533,6 +1674,7 @@ func (s *Sprite) Draw(x, y, xscale, yscale float32, rxadd float32, rot Rotation,
 		x, y = Abs(xscale)*float32(s.Offset[0]), Abs(yscale)*float32(s.Offset[1])
 	}
 
+	s.ensureTex()
 	rp := RenderParams{
 		tex:            s.Tex,
 		paltex:         s.PalTex,
@@ -1661,6 +1803,15 @@ type Sff struct {
 	palList      PaletteList
 	filename     string
 	debugMissing map[[2]uint16]bool // Sprites not found by animations
+	palHeaders   []sffPalEntry      // compact on-demand palette index (preloadSff)
+	palPhys      []int              // logical palette index -> physical index
+	palLofs      uint32
+	palMu        sync.Mutex
+}
+
+type sffPalEntry struct {
+	ofs, size uint32
+	link      uint16
 }
 
 func newSff() (s *Sff) {
@@ -1964,6 +2115,7 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 
 	// All reads below go through the buffered seeker.
 	bs := newBufferedReadSeeker(f, 256*1024)
+	isMainThread := currentGoroutineID() == sys.mainGoroutineID
 
 	// Read SFF header
 	var lofs, tofs uint32
@@ -1975,8 +2127,9 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 		return binary.Read(bs, binary.LittleEndian, x)
 	}
 
-	// Load SFFv2 palettes
-	if err := sff.loadPalettes(bs, lofs); err != nil {
+	// Build the SFFv2 palette index lazily: palette bytes are read on demand
+	// instead of retaining every palette of every preloaded character SFF.
+	if err := sff.initLazyPalettes(bs, lofs); err != nil {
 		return nil, nil, err
 	}
 
@@ -2028,6 +2181,9 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 
 	for i := 0; i < len(spriteList); i++ {
 		spriteList[i] = newSprite()
+		spriteList[i].lazy = true
+		spriteList[i].srcFile = filename
+		spriteList[i].srcChar = char
 		switch sff.header.Version[0] {
 		case 1:
 			bs.Seek(int64(shofs), 0)
@@ -2219,6 +2375,12 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 		} else {
 			shofs += 28
 		}
+		// shareCopy() queues texture copies on the main thread; drain them
+		// here so the bounded mainThreadTask channel cannot fill up during
+		// synchronous boot preloading.
+		if isMainThread {
+			sys.runMainThreadTask()
+		}
 	}
 
 	// Build selectable palette list
@@ -2258,6 +2420,149 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 
 // Loads all of a v2 SFF's palettes
 // We also load all of them when preloading to avoid issues
+// internPalette returns a shared copy of pal for identical palette contents.
+// Bounded to avoid turning the interner into a new memory leak.
+const maxInternedPalettes = 8192
+
+var (
+	internPalMu    sync.Mutex
+	internPalRing  [maxInternedPalettes]palTexKey
+	internPalCount int
+	internPalNext  int
+	internPalMap   = make(map[palTexKey][]uint32, maxInternedPalettes)
+)
+
+func internPalette(pal []uint32) []uint32 {
+	if len(pal) == 0 {
+		return pal
+	}
+	k := paletteHash(pal)
+	internPalMu.Lock()
+	defer internPalMu.Unlock()
+	if old, ok := internPalMap[k]; ok {
+		return old
+	}
+	shared := append([]uint32(nil), pal...)
+	if internPalCount == maxInternedPalettes {
+		delete(internPalMap, internPalRing[internPalNext])
+	} else {
+		internPalCount++
+	}
+	internPalRing[internPalNext] = k
+	internPalNext = (internPalNext + 1) % maxInternedPalettes
+	internPalMap[k] = shared
+	return shared
+}
+
+// initLazyPalettes builds the SFFv2 palette index without reading any palette
+// data. Palette bytes are read on demand by loadLazyPalette when Get() is
+// called, so preloading a roster does not retain every palette of every SFF.
+func (s *Sff) initLazyPalettes(f io.ReadSeeker, lofs uint32) error {
+	if s.header.Version[0] == 1 {
+		return nil
+	}
+	num := int(s.header.NumberOfPalettes)
+	s.palLofs = lofs
+	if num == 0 {
+		return nil
+	}
+	le := binary.LittleEndian
+	table := make([]byte, int64(num)*16)
+	if _, err := f.Seek(int64(s.header.FirstPaletteHeaderOffset), io.SeekStart); err != nil {
+		return err
+	}
+	if _, err := io.ReadFull(f, table); err != nil {
+		return err
+	}
+	s.palHeaders = make([]sffPalEntry, num)
+	s.palPhys = make([]int, num)
+	uniquePals := make(map[[2]uint16]int, num)
+	for i := 0; i < num; i++ {
+		if loadingCanceled() {
+			return ErrLoadingCanceled
+		}
+		eh := table[i*16 : (i+1)*16]
+		gn := [3]uint16{le.Uint16(eh[0:2]), le.Uint16(eh[2:4]), le.Uint16(eh[4:6])}
+		link := le.Uint16(eh[6:8])
+		ofs := le.Uint32(eh[8:12])
+		plSize := le.Uint32(eh[12:16])
+		s.palHeaders[i] = sffPalEntry{ofs: ofs, size: plSize, link: link}
+		s.palList.SetSource(i, nil)
+
+		var idx int
+		if old, ok := uniquePals[[2]uint16{gn[0], gn[1]}]; ok {
+			idx = old
+			s.palList.duplicatePals[idx] = append(s.palList.duplicatePals[idx], i)
+			LogMessage("WARNING: Duplicate palette key in %v: %v,%v (%v/%v)", s.filename, gn[0], gn[1], i+1, num)
+		} else if plSize == 0 {
+			idx = int(link)
+		} else {
+			idx = i
+		}
+		uniquePals[[2]uint16{gn[0], gn[1]}] = idx
+		s.palPhys[i] = idx
+		s.palList.PalTable[[2]uint16{gn[0], gn[1]}] = idx
+		s.palList.numcols[[2]uint16{gn[0], gn[1]}] = int(gn[2])
+	}
+	s.palList.load = func(idx int) []uint32 { return s.loadLazyPalette(idx) }
+	return nil
+}
+
+// loadPalettePhysical reads one physical palette from the SFF file. Caller holds palMu.
+func (s *Sff) loadPalettePhysical(phys int) []uint32 {
+	if phys < 0 || phys >= len(s.palHeaders) {
+		return nil
+	}
+	if s.palList.palettes[phys] != nil {
+		return s.palList.palettes[phys]
+	}
+	// Follow link entries (and duplicate-key aliases) to the physical data.
+	for depth := 0; depth < 8; depth++ {
+		h := s.palHeaders[phys]
+		if h.size > 0 {
+			f, err := OpenFile(s.filename)
+			if err != nil {
+				return nil
+			}
+			pal, err := s.ReadPalette(f, int64(s.palLofs)+int64(h.ofs), h.size)
+			f.Close()
+			if err != nil || pal == nil {
+				return nil
+			}
+			pal = internPalette(pal)
+			s.palList.SetSource(phys, pal)
+			return pal
+		}
+		next := int(h.link)
+		if next < 0 || next >= len(s.palHeaders) || next == phys {
+			return nil
+		}
+		phys = next
+		if s.palList.palettes[phys] != nil {
+			pal := s.palList.palettes[phys]
+			s.palList.SetSource(next, pal)
+			return pal
+		}
+	}
+	return nil
+}
+
+func (s *Sff) loadLazyPalette(idx int) []uint32 {
+	s.palMu.Lock()
+	defer s.palMu.Unlock()
+	if idx < 0 || idx >= len(s.palPhys) || len(s.palHeaders) == 0 {
+		return nil
+	}
+	phys := s.palPhys[idx]
+	if phys != idx {
+		if pal := s.loadPalettePhysical(phys); pal != nil {
+			s.palList.SetSource(idx, pal)
+		}
+		return s.palList.palettes[s.palList.paletteMap[idx]]
+	}
+	return s.loadPalettePhysical(idx)
+}
+
 // https://github.com/ikemen-engine/Ikemen-GO/issues/3460
 func (s *Sff) loadPalettes(f io.ReadSeeker, lofs uint32) error {
 	if s.header.Version[0] == 1 {
