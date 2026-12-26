@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
 	"sort"
 	"strconv"
 	"strings"
@@ -392,6 +393,29 @@ func (s *System) init(w, h int32) *lua.LState {
 			}
 			s.taskTokens = make(chan struct{}, n)
 		}
+	}
+
+	if p := os.Getenv("IKEMEN_HEAPDUMP"); p != "" {
+		secs := 180
+		if v := os.Getenv("IKEMEN_HEAPDUMP_AFTER"); v != "" {
+			if n, e := strconv.Atoi(v); e == nil && n > 0 {
+				secs = n
+			}
+		}
+		go func() {
+			time.Sleep(time.Duration(secs) * time.Second)
+			f, err := os.Create(p)
+			if err != nil {
+				LogMessage("[memprof] create %s: %v", p, err)
+				return
+			}
+			defer f.Close()
+			if err := pprof.WriteHeapProfile(f); err != nil {
+				LogMessage("[memprof] write: %v", err)
+				return
+			}
+			LogMessage("[memprof] heap profile written to %s", p)
+		}()
 	}
 
 	if s.memStatsEnabled {
