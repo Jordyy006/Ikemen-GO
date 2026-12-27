@@ -347,11 +347,15 @@ type System struct {
 	isTakingScreenshot bool
 
 	// keepAlive profiling (debug only)
-	keepAliveProfile bool
-	keepAliveOnce    sync.Once
-	keepAlivePrev    time.Time
-	keepAliveStart   time.Time
-	keepAliveCount   int
+	keepAliveProfile  bool
+	frameLogEnabled   bool
+	frameLogThreshold time.Duration
+	lastFrameTime     time.Time
+	lastFrameGC       uint32
+	keepAliveOnce     sync.Once
+	keepAlivePrev     time.Time
+	keepAliveStart    time.Time
+	keepAliveCount    int
 
 	luaDrawPreOps   []func()
 	luaDrawLayerOps [3][]func()
@@ -387,6 +391,15 @@ func (s *System) init(w, h int32) *lua.LState {
 
 	s.mainGoroutineID = currentGoroutineID()
 	s.memStatsEnabled = os.Getenv("IKEMEN_MEMSTATS") != ""
+	if os.Getenv("IKEMEN_FRAMELOG") != "" {
+		s.frameLogEnabled = true
+		s.frameLogThreshold = 30 * time.Millisecond
+		if v := os.Getenv("IKEMEN_FRAMELOG_MS"); v != "" {
+			if n, e := strconv.Atoi(v); e == nil && n > 0 {
+				s.frameLogThreshold = time.Duration(n) * time.Millisecond
+			}
+		}
+	}
 	if v := os.Getenv("IKEMEN_GCPERCENT"); v != "" {
 		if n, e := strconv.Atoi(v); e == nil && n >= 10 && n <= 400 {
 			debug.SetGCPercent(n)
@@ -960,6 +973,27 @@ func (s *System) runMainThreadTask() {
 	}
 }
 
+// runMainThreadTaskBudget drains queued texture uploads for at most budget
+// time, so background preloading cannot stall a match frame.
+func (s *System) runMainThreadTaskBudget(budget time.Duration) {
+	deadline := time.Now().Add(budget)
+	for {
+		select {
+		case f := <-s.mainThreadTask:
+			f()
+			select {
+			case <-s.taskTokens:
+			default:
+			}
+			if len(s.mainThreadTask) == 0 || time.Now().After(deadline) {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
 func (s *System) keepAlive() {
 	//s.keepAliveProfile = true
 	// Log elapsed time since previous keepAlive and where this call came from.
@@ -984,7 +1018,7 @@ func (s *System) keepAlive() {
 		s.keepAlivePrev = now
 		s.keepAliveCount++
 	}
-	s.runMainThreadTask()
+	s.runMainThreadTaskBudget(2 * time.Millisecond)
 	s.window.pollEvents()
 }
 
@@ -1008,7 +1042,24 @@ func (s *System) await(fps int) bool {
 		defer gfx.BeginFrame(sys.netConnection == nil)
 	}
 
-	s.runMainThreadTask()
+	if s.frameLogEnabled {
+		now := time.Now()
+		if !s.lastFrameTime.IsZero() {
+			if d := now.Sub(s.lastFrameTime); d >= s.frameLogThreshold {
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				LogMessage("[frame] %dms tasks=%d tokens=%d gc=%d heap=%.1fMB",
+					d.Milliseconds(), len(s.mainThreadTask), len(s.taskTokens),
+					m.NumGC-s.lastFrameGC, float64(m.HeapAlloc)/(1024*1024))
+				s.lastFrameGC = m.NumGC
+			}
+		}
+		s.lastFrameTime = now
+	}
+
+	// Drain worker-queued uploads with a time budget so a background
+	// preload cannot freeze the current match frame.
+	s.runMainThreadTaskBudget(2 * time.Millisecond)
 
 	now := time.Now()
 	diff := s.redrawWait.nextTime.Sub(now)
