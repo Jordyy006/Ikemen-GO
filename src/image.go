@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 )
 
@@ -901,7 +902,13 @@ func (s *Sprite) ensureTex() {
 	}
 	fn := s.pending
 	s.pending = nil
+	t0 := time.Now()
 	fn(s)
+	if slowLogEnabled {
+		if d := time.Since(t0); d > 10*time.Millisecond {
+			LogMessage("[slow] sprite decode %s %d,%d %dms", s.srcFile, s.Group, s.Number, d.Milliseconds())
+		}
+	}
 	if s.Tex != nil && s.srcFile != "" {
 		if tx := sharedSpriteTex(s.srcFile, s.srcChar, s.Group, s.Number, s.Tex); tx != nil {
 			s.Tex = tx
@@ -2553,6 +2560,14 @@ func (s *Sff) loadLazyPalette(idx int) []uint32 {
 	if idx < 0 || idx >= len(s.palPhys) || len(s.palHeaders) == 0 {
 		return nil
 	}
+	t0 := time.Now()
+	defer func() {
+		if slowLogEnabled {
+			if d := time.Since(t0); d > 10*time.Millisecond {
+				LogMessage("[slow] lazy palette %s idx=%d %dms", s.filename, idx, d.Milliseconds())
+			}
+		}
+	}()
 	phys := s.palPhys[idx]
 	if phys != idx {
 		if pal := s.loadPalettePhysical(phys); pal != nil {

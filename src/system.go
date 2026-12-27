@@ -29,6 +29,9 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
+// slowLogEnabled is set by IKEMEN_SLOWLOG=1 to log slow asset loads.
+var slowLogEnabled = os.Getenv("IKEMEN_SLOWLOG") != ""
+
 const (
 	MaxSimul        = 4
 	MaxAttachedChar = 4
@@ -1046,12 +1049,10 @@ func (s *System) await(fps int) bool {
 		now := time.Now()
 		if !s.lastFrameTime.IsZero() {
 			if d := now.Sub(s.lastFrameTime); d >= s.frameLogThreshold {
-				var m runtime.MemStats
-				runtime.ReadMemStats(&m)
-				LogMessage("[frame] %dms tasks=%d tokens=%d gc=%d heap=%.1fMB",
-					d.Milliseconds(), len(s.mainThreadTask), len(s.taskTokens),
-					m.NumGC-s.lastFrameGC, float64(m.HeapAlloc)/(1024*1024))
-				s.lastFrameGC = m.NumGC
+				// No runtime.ReadMemStats here: it stops the world and
+				// would inflate the very spike being measured.
+				LogMessage("[frame] %dms tasks=%d tokens=%d",
+					d.Milliseconds(), len(s.mainThreadTask), len(s.taskTokens))
 			}
 		}
 		s.lastFrameTime = now
