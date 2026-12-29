@@ -284,9 +284,8 @@ fn parse_kv_section(lines: &[String], i: &mut usize) -> Vec<(String, String)> {
             if eq > 0 {
                 let name = line[..eq].trim().to_lowercase();
                 let data = line[eq + 1..].trim().to_string();
-                if !pairs.iter().any(|(k, _)| *k == name) {
-                    pairs.push((name, data));
-                }
+                // Duplicates are kept: repeated triggerN lines are ANDed.
+                pairs.push((name, data));
             }
         }
         *i += 1;
@@ -294,10 +293,13 @@ fn parse_kv_section(lines: &[String], i: &mut usize) -> Vec<(String, String)> {
     pairs
 }
 
+/// Builds an `IniSection` with the first occurrence of each key winning.
 fn section_from_pairs(pairs: &[(String, String)]) -> IniSection {
     let mut section = IniSection::new();
     for (k, v) in pairs {
-        section.insert(k, v.clone());
+        if section.get(k).is_none() {
+            section.insert(k, v.clone());
+        }
     }
     section
 }
@@ -325,7 +327,25 @@ fn build_controller(source: &str, pairs: Vec<(String, String)>) -> Result<Contro
     let mut persistent: i32 = 1;
     let mut ignore_hit_pause = None;
 
+    let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (key, data) in pairs {
+        if key.starts_with("trigger") {
+            let Some((number, is_all)) = parse_trigger_number(&key) else {
+                return Err(CnsError::Message(format!("Invalid trigger name: {key}")));
+            };
+            let expr = parse_expression(&data)
+                .map_err(|e| CnsError::Message(format!("trigger {key}: {e}")))?;
+            triggers.push(Trigger {
+                number: if is_all { 0 } else { number },
+                expr,
+                source: data,
+            });
+            continue;
+        }
+        // Non-trigger keys follow `IniSection.Parse`: first occurrence wins.
+        if !seen_keys.insert(key.clone()) {
+            continue;
+        }
         match key.as_str() {
             "type" => name = data.trim().to_lowercase(),
             "persistent" => {
@@ -343,22 +363,14 @@ fn build_controller(source: &str, pairs: Vec<(String, String)>) -> Result<Contro
                 };
             }
             "ignorehitpause" => ignore_hit_pause = Some(atoi(&data) != 0),
-            k if k.starts_with("trigger") => {
-                let Some((number, is_all)) = parse_trigger_number(k) else {
-                    return Err(CnsError::Message(format!("Invalid trigger name: {k}")));
-                };
-                let expr = parse_expression(&data)
-                    .map_err(|e| CnsError::Message(format!("trigger {k}: {e}")))?;
-                triggers.push(Trigger {
-                    number: if is_all { 0 } else { number },
-                    expr,
-                    source: data,
-                });
-            }
             _ => params.insert(&key, data),
         }
     }
     triggers.sort_by_key(|t| t.number);
+    // `trigger1` is mandatory in the Go compiler ("Missing trigger1").
+    if !triggers.iter().any(|t| t.number >= 1) {
+        return Err(CnsError::Message("Missing trigger1".into()));
+    }
     Ok(Controller {
         name,
         triggers,

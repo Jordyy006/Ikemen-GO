@@ -66,8 +66,12 @@ impl StateState {
     }
 }
 
-/// Core per-character simulation values. This is a skeleton: only fields that
-/// are needed to prove the snapshot design are present so far.
+/// Default number of integer/fvar variables per character.
+pub const DEFAULT_VAR_COUNT: usize = 60;
+pub const DEFAULT_FVAR_COUNT: usize = 40;
+
+/// Core per-character simulation values. This is a skeleton: fields are added
+/// as the matching Go code (`char.go`) is ported.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CharState {
     pub state: StateState,
@@ -79,6 +83,12 @@ pub struct CharState {
     pub anim_no: i32,
     pub anim_time: i32,
     pub ctrl: bool,
+    /// `var(n)` values.
+    pub vars: Vec<i32>,
+    /// `fvar(n)` values.
+    pub fvars: Vec<f32>,
+    /// State requested by `ChangeState`, applied at the end of the tick.
+    pub pending_state: Option<i32>,
 }
 
 impl Default for CharState {
@@ -93,6 +103,21 @@ impl Default for CharState {
             anim_no: 0,
             anim_time: 0,
             ctrl: true,
+            vars: vec![0; DEFAULT_VAR_COUNT],
+            fvars: vec![0.0; DEFAULT_FVAR_COUNT],
+            pending_state: None,
+        }
+    }
+}
+
+impl CharState {
+    /// Applies a `ChangeState` request at the end of the tick
+    /// (`prevno` <- `no`, `no` <- target, state time reset).
+    pub fn apply_pending_state(&mut self) {
+        if let Some(target) = self.pending_state.take() {
+            self.state.prev_no = self.state.no;
+            self.state.no = target;
+            self.state.time = 0;
         }
     }
 }
@@ -138,6 +163,21 @@ impl GameState {
             bytes.extend_from_slice(&c.anim_no.to_le_bytes());
             bytes.extend_from_slice(&c.anim_time.to_le_bytes());
             bytes.push(u8::from(c.ctrl));
+            bytes.extend_from_slice(&(c.vars.len() as u32).to_le_bytes());
+            for v in &c.vars {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            bytes.extend_from_slice(&(c.fvars.len() as u32).to_le_bytes());
+            for v in &c.fvars {
+                bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+            match c.pending_state {
+                Some(v) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+                None => bytes.push(0),
+            }
         }
         fnv1a32(&bytes)
     }

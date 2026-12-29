@@ -106,6 +106,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ikemen-sim"
+version = "0.1.0"
+dependencies = [
+ "ikemen-state",
+ "ikemen-vm",
+ "thiserror",
+]
+
+[[package]]
 name = "ikemen-snd"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,234 @@
+//! Direct evaluator for trigger expressions over a `CharState`.
+//!
+//! This is the first step of `ikemen-sim` (VM + `Char` are one unit in Go:
+//! 158 `Run` functions take `*Char`). Only the triggers needed by the first
+//! controllers are implemented; unknown names return an error instead of a
+//! silent zero.
+
+use ikemen_state::CharState;
+use ikemen_vm::{BinOp, Expr, UnaryOp};
+use thiserror::Error;
+
+/// Evaluated value of a trigger expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Int(i32),
+    Float(f32),
+    Str(String),
+}
+
+impl Value {
+    /// M.U.G.E.N truthiness: non-zero number, non-empty string.
+    pub fn truthy(&self) -> bool {
+        match self {
+            Value::Int(v) => *v != 0,
+            Value::Float(v) => *v != 0.0,
+            Value::Str(s) => !s.is_empty(),
+        }
+    }
+
+    pub fn as_f32(&self) -> f32 {
+        match self {
+            Value::Int(v) => *v as f32,
+            Value::Float(v) => *v,
+            Value::Str(_) => 0.0,
+        }
+    }
+
+    pub fn as_i32(&self) -> i32 {
+        match self {
+            Value::Int(v) => *v,
+            Value::Float(v) => *v as i32,
+            Value::Str(_) => 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum EvalError {
+    #[error("unknown identifier: {0}")]
+    UnknownIdent(String),
+    #[error("unknown function: {0}")]
+    UnknownFunction(String),
+    #[error("wrong argument count for {0}")]
+    WrongArity(String),
+    #[error("division by zero")]
+    DivisionByZero,
+}
+
+/// Evaluates `expr` against the character state.
+pub fn eval(expr: &Expr, ch: &CharState) -> Result<Value, EvalError> {
+    match expr {
+        Expr::Int(v) => Ok(Value::Int(*v)),
+        Expr::Float(v) => Ok(Value::Float(*v)),
+        Expr::Str(s) => Ok(Value::Str(s.clone())),
+        Expr::Ident(name) => eval_ident(name, ch),
+        Expr::Unary { op, expr } => eval_unary(*op, expr, ch),
+        Expr::Binary { op, left, right } => eval_binary(*op, left, right, ch),
+        Expr::Call { name, args } => eval_call(name, args, ch),
+    }
+}
+
+fn eval_ident(name: &str, ch: &CharState) -> Result<Value, EvalError> {
+    let lower = name.to_ascii_lowercase();
+    Ok(match lower.as_str() {
+        "time" => Value::Int(ch.state.time),
+        "stateno" => Value::Int(ch.state.no),
+        "prevstateno" => Value::Int(ch.state.prev_no),
+        "life" => Value::Int(ch.life),
+        "power" => Value::Int(ch.power),
+        "ctrl" => Value::Int(i32::from(ch.ctrl)),
+        "facing" => Value::Float(ch.facing),
+        "anim" => Value::Int(ch.anim_no),
+        "animtime" => Value::Int(ch.anim_time),
+        _ => return Err(EvalError::UnknownIdent(name.to_string())),
+    })
+}
+
+fn eval_unary(op: UnaryOp, inner: &Expr, ch: &CharState) -> Result<Value, EvalError> {
+    let v = eval(inner, ch)?;
+    Ok(match op {
+        UnaryOp::Neg => match v {
+            Value::Float(f) => Value::Float(-f),
+            other => Value::Int(other.as_i32().wrapping_neg()),
+        },
+        UnaryOp::Pos => v,
+        UnaryOp::Not => Value::Int(i32::from(!v.truthy())),
+        UnaryOp::BitNot => Value::Int(!v.as_i32()),
+    })
+}
+
+fn eval_binary(op: BinOp, left: &Expr, right: &Expr, ch: &CharState) -> Result<Value, EvalError> {
+    // Logical operators short-circuit like the bytecode jumps do.
+    match op {
+        BinOp::LogicalAnd => {
+            if !eval(left, ch)?.truthy() {
+                return Ok(Value::Int(0));
+            }
+            return Ok(Value::Int(i32::from(eval(right, ch)?.truthy())));
+        }
+        BinOp::LogicalOr => {
+            if eval(left, ch)?.truthy() {
+                return Ok(Value::Int(1));
+            }
+            return Ok(Value::Int(i32::from(eval(right, ch)?.truthy())));
+        }
+        _ => {}
+    }
+
+    let l = eval(left, ch)?;
+    let r = eval(right, ch)?;
+
+    // String equality / inequality.
+    if let (Value::Str(a), Value::Str(b)) = (&l, &r) {
+        return Ok(match op {
+            BinOp::Eq => Value::Int(i32::from(a == b)),
+            BinOp::Ne => Value::Int(i32::from(a != b)),
+            BinOp::Lt => Value::Int(i32::from(a < b)),
+            BinOp::Le => Value::Int(i32::from(a <= b)),
+            BinOp::Gt => Value::Int(i32::from(a > b)),
+            BinOp::Ge => Value::Int(i32::from(a >= b)),
+            _ => return Err(EvalError::UnknownIdent("string arithmetic".into())),
+        });
+    }
+
+    let both_int = matches!(l, Value::Int(_)) && matches!(r, Value::Int(_));
+    if both_int {
+        let a = l.as_i32();
+        let b = r.as_i32();
+        Ok(match op {
+            BinOp::Add => Value::Int(a.wrapping_add(b)),
+            BinOp::Sub => Value::Int(a.wrapping_sub(b)),
+            BinOp::Mul => Value::Int(a.wrapping_mul(b)),
+            BinOp::Div => {
+                if b == 0 {
+                    return Err(EvalError::DivisionByZero);
+                }
+                Value::Int(a.wrapping_div(b))
+            }
+            BinOp::Mod => {
+                if b == 0 {
+                    return Err(EvalError::DivisionByZero);
+                }
+                Value::Int(a.wrapping_rem(b))
+            }
+            BinOp::Pow => Value::Float((a as f32).powf(b as f32)),
+            BinOp::BitAnd => Value::Int(a & b),
+            BinOp::BitXor => Value::Int(a ^ b),
+            BinOp::BitOr => Value::Int(a | b),
+            BinOp::Eq => Value::Int(i32::from(a == b)),
+            BinOp::Ne => Value::Int(i32::from(a != b)),
+            BinOp::Lt => Value::Int(i32::from(a < b)),
+            BinOp::Le => Value::Int(i32::from(a <= b)),
+            BinOp::Gt => Value::Int(i32::from(a > b)),
+            BinOp::Ge => Value::Int(i32::from(a >= b)),
+            BinOp::LogicalAnd | BinOp::LogicalOr => unreachable!("handled above"),
+        })
+    } else {
+        let a = l.as_f32();
+        let b = r.as_f32();
+        Ok(match op {
+            BinOp::Add => Value::Float(a + b),
+            BinOp::Sub => Value::Float(a - b),
+            BinOp::Mul => Value::Float(a * b),
+            BinOp::Div => Value::Float(a / b),
+            BinOp::Mod => Value::Float(a % b),
+            BinOp::Pow => Value::Float(a.powf(b)),
+            BinOp::BitAnd | BinOp::BitXor | BinOp::BitOr => Value::Int(match op {
+                BinOp::BitAnd => l.as_i32() & r.as_i32(),
+                BinOp::BitXor => l.as_i32() ^ r.as_i32(),
+                _ => l.as_i32() | r.as_i32(),
+            }),
+            BinOp::Eq => Value::Int(i32::from(a == b)),
+            BinOp::Ne => Value::Int(i32::from(a != b)),
+            BinOp::Lt => Value::Int(i32::from(a < b)),
+            BinOp::Le => Value::Int(i32::from(a <= b)),
+            BinOp::Gt => Value::Int(i32::from(a > b)),
+            BinOp::Ge => Value::Int(i32::from(a >= b)),
+            BinOp::LogicalAnd | BinOp::LogicalOr => unreachable!("handled above"),
+        })
+    }
+}
+
+fn eval_call(name: &str, args: &[Expr], ch: &CharState) -> Result<Value, EvalError> {
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "var" => {
+            let idx = eval_arg(args, 0, ch)?.as_i32();
+            let v = usize::try_from(idx).ok().and_then(|i| ch.vars.get(i));
+            Ok(Value::Int(v.copied().unwrap_or(0)))
+        }
+        "fvar" => {
+            let idx = eval_arg(args, 0, ch)?.as_i32();
+            let v = usize::try_from(idx).ok().and_then(|i| ch.fvars.get(i));
+            Ok(Value::Float(v.copied().unwrap_or(0.0)))
+        }
+        "abs" => {
+            let v = eval_arg(args, 0, ch)?;
+            Ok(match v {
+                Value::Float(f) => Value::Float(f.abs()),
+                other => Value::Int(other.as_i32().wrapping_abs()),
+            })
+        }
+        "floor" => Ok(Value::Int(eval_arg(args, 0, ch)?.as_f32().floor() as i32)),
+        "ceil" => Ok(Value::Int(eval_arg(args, 0, ch)?.as_f32().ceil() as i32)),
+        "ifelse" => {
+            if args.len() != 3 {
+                return Err(EvalError::WrongArity(name.to_string()));
+            }
+            if eval(&args[0], ch)?.truthy() {
+                eval(&args[1], ch)
+            } else {
+                eval(&args[2], ch)
+            }
+        }
+        _ => Err(EvalError::UnknownFunction(name.to_string())),
+    }
+}
+
+fn eval_arg(args: &[Expr], idx: usize, ch: &CharState) -> Result<Value, EvalError> {
+    let expr = args
+        .get(idx)
+        .ok_or_else(|| EvalError::WrongArity("missing argument".into()))?;
+    eval(expr, ch)
+}

@@ -1,0 +1,14 @@
+[package]
+name = "ikemen-sim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ikemen-state = { path = "../ikemen-state" }
+ikemen-vm = { path = "../ikemen-vm" }
+thiserror.workspace = true
