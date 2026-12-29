@@ -2,7 +2,7 @@ name: rust
 
 on:
   push:
-    branches: [develop, replay-v100, 'feat/rust-port']
+    branches: [develop, replay-v100, 'rust-port']
     paths:
       - 'rust/**'
       - '.github/workflows/rust.yml'
