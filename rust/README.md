@@ -15,8 +15,9 @@ Builds and tests run in GitHub Actions (`.github/workflows/rust.yml`).
 | 1. Animations | `src/anim.go` (`ReadAnimFrame`, `ReadAnimation`, `ReadAction`, `AnimationTable`) | `ikemen-air` | done |
 | 1. Sounds | `src/sound.go` (`LoadSndFiltered`, `readSound`) | `ikemen-snd` | container reader done |
 | 1. Inspection tool | — | `ikemen-cli` (`ikemen-rs`) | done |
-| 1. Fonts / INI | `src/font.go`, `src/iniutils.go` | `ikemen-font`, `ikemen-def` | next |
-| 2. CNS/ZSS compiler + VM | `src/compiler.go`, `src/compiler_functions.go`, `src/bytecode.go` | `ikemen-vm` | planned |
+| 1. Fonts / INI | `src/font.go`, `src/iniutils.go`, `IniSection` | `ikemen-font`, `ikemen-def` | done (FNT v1/v2, INI/DEF) |
+| 1. Deterministic RNG | `src/common.go` (`Random`, `Rand`, `RandI`, ...) | `ikemen-core::rand` | done |
+| 2. CNS/ZSS compiler + VM | `src/compiler.go`, `src/compiler_functions.go`, `src/bytecode.go` | `ikemen-vm` | parser + trigger AST done, bytecode/VM next |
 | 3. Combat loop, collisions, camera | `src/char.go`, `src/stage.go`, `src/camera.go`, `src/rect.go` | `ikemen-game` | planned |
 | 4. GPU renderer, UI | `src/render*.go`, `src/fightscreen.go`, `src/motif.go` | `ikemen-render` (`wgpu` + `winit`) | planned |
 | 4. Audio / video / scripting | `src/audio_sdl.go`, `src/video_ffmpeg.go`, `src/script.go` | `rodio`/`kira`, `ffmpeg-next`, `mlua` | planned |
@@ -29,6 +30,9 @@ cargo run -p ikemen-cli -- sff-info <file.sff>
 cargo run -p ikemen-cli -- sff-export <file.sff> <group> <number> <out.png>
 cargo run -p ikemen-cli -- air-info <file.air>
 cargo run -p ikemen-cli -- snd-info <file.snd>
+cargo run -p ikemen-cli -- def-info <file.def>
+cargo run -p ikemen-cli -- font-info <file.def>
+cargo run -p ikemen-cli -- cns-info <file.cns>
 ```
 
 ## Fidelity notes
