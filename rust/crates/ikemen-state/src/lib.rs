@@ -104,6 +104,8 @@ pub struct CharState {
     pub hitstun: i32,
     /// Remaining hitpause ticks: the character is frozen while > 0.
     pub hitpause: i32,
+    /// Blocking flag (reduced guard: input/command buffer is not ported yet).
+    pub guarding: bool,
 }
 
 impl Default for CharState {
@@ -124,6 +126,7 @@ impl Default for CharState {
             hitdef: None,
             hitstun: 0,
             hitpause: 0,
+            guarding: false,
         }
     }
 }
@@ -253,6 +256,7 @@ impl GameState {
             }
             bytes.extend_from_slice(&c.hitstun.to_le_bytes());
             bytes.extend_from_slice(&c.hitpause.to_le_bytes());
+            bytes.push(u8::from(c.guarding));
         }
         fnv1a32(&bytes)
     }

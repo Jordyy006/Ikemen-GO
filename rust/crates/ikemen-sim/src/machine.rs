@@ -406,6 +406,14 @@ pub struct Sim {
     pub camera: Camera,
     /// Horizontal camera clamp `[left, right]`.
     pub stage_bounds: [f32; 2],
+    /// Round timer in frames (60 s × 60 fps by default).
+    pub round_time: i32,
+    /// Set once a side is KO or the timer ran out.
+    pub round_over: bool,
+    /// Winner index (`None` for a draw or while the round runs).
+    pub round_winner: Option<usize>,
+    /// Rounds won by each side (indices match `chars`).
+    pub round_wins: Vec<u32>,
 }
 
 impl Default for Sim {
@@ -418,6 +426,10 @@ impl Default for Sim {
             frame: 0,
             camera: Camera::default(),
             stage_bounds: [-160.0, 160.0],
+            round_time: 60 * 60,
+            round_over: false,
+            round_winner: None,
+            round_wins: Vec::new(),
         }
     }
 }
@@ -433,8 +445,27 @@ impl Sim {
     pub fn add_char(&mut self, ch: CharState) -> usize {
         self.chars.push(ch);
         let idx = self.chars.len() - 1;
+        self.round_wins.push(0);
         let _ = self.enter_state(idx);
         idx
+    }
+
+    /// Starts a new round: round timer reset, KO flags cleared, both sides
+    /// back to state 0 with full state time. Health is not refilled here.
+    pub fn start_round(&mut self) {
+        self.round_over = false;
+        self.round_winner = None;
+        self.round_time = 60 * 60;
+        for ch in &mut self.chars {
+            ch.state.no = 0;
+            ch.state.time = 0;
+            ch.anim_no = 0;
+            ch.anim_time = 0;
+            ch.hitdef = None;
+            ch.hitstun = 0;
+            ch.hitpause = 0;
+            ch.pending_state = None;
+        }
     }
 
     /// Advances every character by one tick, then physics and hit resolution.
@@ -449,8 +480,48 @@ impl Sim {
         self.apply_physics();
         self.resolve_hits();
         self.update_camera();
+        self.update_round();
         self.frame += 1;
         Ok(())
+    }
+
+    /// Round end check (`fightscreen` logic, reduced): KO gives the round to
+    /// the survivor; a timeout gives it to the highest life (draw on a tie).
+    fn update_round(&mut self) {
+        if self.round_over {
+            return;
+        }
+        if self.round_time > 0 {
+            self.round_time -= 1;
+        }
+        let winner = self.winner().or_else(|| {
+            if self.round_time > 0 {
+                return None;
+            }
+            let max_life = self.chars.iter().map(|c| c.life).max().unwrap_or(0);
+            let leaders: Vec<usize> = self
+                .chars
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.life == max_life)
+                .map(|(i, _)| i)
+                .collect();
+            if leaders.len() == 1 {
+                Some(leaders[0])
+            } else {
+                None
+            }
+        });
+        let time_over = self.round_time == 0;
+        if winner.is_some() || time_over {
+            self.round_over = true;
+            self.round_winner = winner;
+            if let Some(w) = winner {
+                if let Some(slot) = self.round_wins.get_mut(w) {
+                    *slot += 1;
+                }
+            }
+        }
     }
 
     /// Winner index once at least one character is out of life and at most one
@@ -616,6 +687,26 @@ impl Sim {
                 let facing = self.chars[a].facing;
                 if let Some(h) = self.chars[a].hitdef.as_mut() {
                     h.already_hit = true;
+                }
+                // Guard: a guarding defender facing the attacker blocks the hit.
+                if self.chars[d].guarding && self.chars[d].facing * facing < 0.0 {
+                    self.chars[a].hitpause = 2;
+                    let def = &mut self.chars[d];
+                    def.hitpause = 2;
+                    def.vel[0] = facing; // small block pushback
+                    continue;
+                }
+                // Corner push: if the defender is already at the wall, the
+                // attacker takes the pushback instead.
+                let projected = self.chars[d].pos[0] + facing * 16.0;
+                let [left, right] = self.stage_bounds;
+                if projected < left || projected > right {
+                    let excess = if projected < left {
+                        left - projected
+                    } else {
+                        projected - right
+                    };
+                    self.chars[a].pos[0] -= facing * excess;
                 }
                 self.chars[a].hitpause = 3;
                 let def = &mut self.chars[d];

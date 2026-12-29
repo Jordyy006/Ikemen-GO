@@ -33,18 +33,21 @@ premier push et la première CI depuis cette règle.
   158** (`+ VarAdd, FVarAdd, VelAdd, VelMul, PosSet`) ; le reste de `char.go`
   (HitDef, physique, anim, collisions) reste à porter avant de créditer tout le
   poids de M3.
-- M4 : **en cours** — boucle de combat réduite dans `Sim::tick` : physique
-  (gravité aérienne, sol y = 0, physique N = immobile), collisions Clsn1 vs
-  Clsn2 prises dans la frame AIR courante (`frame_at` avec bouclage),
+- M4 : **fait (version réduite)** — boucle de combat dans `Sim::tick` :
+  physique (gravité aérienne, sol y = 0, physique N = immobile), collisions
+  Clsn1 vs Clsn2 prises dans la frame AIR courante (`frame_at` avec bouclage),
   `HitDef` simplifié (dégâts, un seul hit par activation), réaction de hit
-  état 5000 avec knockback, hitstun 12 ticks, hitpause 3 ticks (personnages
-  gelés : pas de contrôleurs ni de physique), `Sim::winner()` (vie ≤ 0),
-  caméra qui suit le centre des personnages vivants, bornée au stage,
-  chute de knockback (gravité pendant `hitstun`, atterrissage à y=0 → retour
-  état 0, anim 0, vitesse nulle).
-  Testé : `combat_loop_applies_hitdef_damage_and_hitstun`,
-  `winner_is_detected_and_camera_follows_alive_char`,
-  `knockback_falls_and_lands_back_in_state_zero`.
-  Reste : GetHitVar complet (fall paramétré, guard), garde, rounds/win poses,
-  corner push, vrai stage multi-couches.
+  état 5000 avec knockback, hitstun, hitpause 3 ticks (personnages gelés : pas
+  de contrôleurs ni de physique), chute de knockback et atterrissage (retour
+  état 0), garde simple (défenseur `guarding` face à l'attaquant → 0 dégât,
+  pushback, hitpause 2), corner push (mur → l'attaquant recule), caméra qui
+  suit le centre des personnages vivants bornée au stage, **round** :
+  `round_time` (60 s), KO ou timeout → `round_over`, `round_winner`
+  (plus haute vie au timeout, égalité = draw), `round_wins`, `start_round()`.
+  Gate atteinte : un round simulé sans rendu. Simplifications restantes :
+  GetHitVar générique (fall/guard paramétrés), win poses, vrai stage
+  multi-couches, hitboxes multiples.
 - M5–M8 : non commencés.
+
+Cumul atteint : M0 8 + M1 7 + M2 15 + M3 22 + M4 20 = **72 %** → premier push
+et première CI autorisée à ce stade (règle des 70 %).

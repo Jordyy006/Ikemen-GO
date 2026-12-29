@@ -401,6 +401,97 @@ fn knockback_falls_and_lands_back_in_state_zero() {
 }
 
 #[test]
+fn guarding_defender_blocks_front_hits() {
+    let table = compiled(combat_cns());
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let a = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    let _ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        guarding: true,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 100);
+    assert_eq!(sim.chars[ib].state.no, 0);
+    assert_eq!(sim.chars[ib].hitpause, 2);
+    assert_eq!(sim.chars[ib].vel[0], 1.0);
+}
+
+#[test]
+fn round_timer_ends_the_round_with_highest_life() {
+    let table = compiled(combat_cns());
+    let mut sim = Sim::new(table);
+    let a = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    sim.add_char(a);
+    let b = CharState {
+        life: 80,
+        ..CharState::default()
+    };
+    sim.add_char(b);
+    sim.round_time = 3;
+
+    assert!(!sim.round_over);
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert!(!sim.round_over);
+    sim.tick().unwrap();
+    assert!(sim.round_over);
+    assert_eq!(sim.round_winner, Some(0));
+    assert_eq!(sim.round_wins[0], 1);
+
+    sim.start_round();
+    assert!(!sim.round_over);
+    assert_eq!(sim.round_winner, None);
+    assert_eq!(sim.round_time, 60 * 60);
+    assert_eq!(sim.chars[0].state.time, 0);
+}
+
+#[test]
+fn corner_push_moves_the_attacker_back_at_the_wall() {
+    let table = compiled(combat_cns());
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let a = CharState {
+        life: 100,
+        power: 1,
+        pos: [140.0, 0.0],
+        ..CharState::default()
+    };
+    let ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [160.0, 0.0], // at the right stage bound
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 70);
+    // The wall blocked the 16-px knockback: the attacker took it instead.
+    assert_eq!(sim.chars[ia].pos[0], 124.0);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
