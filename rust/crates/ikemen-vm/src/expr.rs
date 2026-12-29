@@ -1,0 +1,380 @@
+//! M.U.G.E.N / Ikemen trigger expression parser.
+//!
+//! Produces an AST for trigger conditions such as
+//! `(p2life <= 0) || (time > 100 && state = 0)`.
+//! Operator precedence follows the Go compiler in `src/compiler.go`
+//! (logical OR/AND, bitwise, comparisons, add/sub, mul/div/mod, power, unary).
+
+use std::fmt;
+
+/// A parsed expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Int(i32),
+    Float(f32),
+    Str(String),
+    Ident(String),
+    Unary {
+        op: UnaryOp,
+        expr: Box<Expr>,
+    },
+    Binary {
+        op: BinOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    Call {
+        name: String,
+        args: Vec<Expr>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    Neg,
+    Pos,
+    Not,
+    BitNot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Pow,
+    Mul,
+    Div,
+    Mod,
+    Add,
+    Sub,
+    BitAnd,
+    BitXor,
+    BitOr,
+    LogicalAnd,
+    LogicalOr,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// Expression syntax error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExprError {
+    Empty,
+    UnexpectedChar(char),
+    UnexpectedEnd,
+    UnexpectedToken(String),
+    TrailingInput(String),
+    InvalidNumber(String),
+}
+
+impl fmt::Display for ExprError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ExprError::Empty => write!(f, "empty expression"),
+            ExprError::UnexpectedChar(c) => write!(f, "unexpected character: {c}"),
+            ExprError::UnexpectedEnd => write!(f, "unexpected end of expression"),
+            ExprError::UnexpectedToken(t) => write!(f, "unexpected token: {t}"),
+            ExprError::TrailingInput(t) => write!(f, "trailing input: {t}"),
+            ExprError::InvalidNumber(n) => write!(f, "invalid number: {n}"),
+        }
+    }
+}
+
+impl std::error::Error for ExprError {}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Int(i32),
+    Float(f32),
+    Str(String),
+    Ident(String),
+    Op(&'static str),
+}
+
+impl Token {
+    fn describe(&self) -> String {
+        match self {
+            Token::Int(v) => v.to_string(),
+            Token::Float(v) => v.to_string(),
+            Token::Str(s) => format!("\"{s}\""),
+            Token::Ident(s) => s.clone(),
+            Token::Op(o) => (*o).to_string(),
+        }
+    }
+}
+
+const TWO_CHAR_OPS: [&str; 6] = ["**", "&&", "||", "<=", ">=", "!="];
+const SINGLE_OPS: [(&str, char); 15] = [
+    ("=", '='),
+    ("<", '<'),
+    (">", '>'),
+    ("+", '+'),
+    ("-", '-'),
+    ("*", '*'),
+    ("/", '/'),
+    ("%", '%'),
+    ("&", '&'),
+    ("|", '|'),
+    ("^", '^'),
+    ("~", '~'),
+    ("!", '!'),
+    ("(", '('),
+    (")", ')'),
+];
+const COMMA_OP: (&str, char) = (",", ',');
+
+fn tokenize(input: &str) -> Result<Vec<Token>, ExprError> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() {
+            let start = i;
+            let mut is_float = false;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+                is_float = true;
+                i += 1;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            let text: String = chars[start..i].iter().collect();
+            if is_float {
+                let v: f32 = text
+                    .parse()
+                    .map_err(|_| ExprError::InvalidNumber(text.clone()))?;
+                out.push(Token::Float(v));
+            } else {
+                let v: i64 = text
+                    .parse()
+                    .map_err(|_| ExprError::InvalidNumber(text.clone()))?;
+                out.push(Token::Int(
+                    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                ));
+            }
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            out.push(Token::Ident(chars[start..i].iter().collect()));
+            continue;
+        }
+        if c == '"' {
+            i += 1;
+            let mut s = String::new();
+            while i < chars.len() && chars[i] != '"' {
+                s.push(chars[i]);
+                i += 1;
+            }
+            if i >= chars.len() {
+                return Err(ExprError::UnexpectedEnd);
+            }
+            i += 1; // closing quote
+            out.push(Token::Str(s));
+            continue;
+        }
+        if i + 1 < chars.len() {
+            let two: String = chars[i..i + 2].iter().collect();
+            if let Some(op) = TWO_CHAR_OPS.iter().find(|&&o| o == two) {
+                out.push(Token::Op(op));
+                i += 2;
+                continue;
+            }
+        }
+        if let Some(op) = SINGLE_OPS
+            .iter()
+            .find(|(_, ch)| *ch == c)
+            .map(|(op, _)| *op)
+            .or_else(|| (COMMA_OP.1 == c).then_some(COMMA_OP.0))
+        {
+            out.push(Token::Op(op));
+            i += 1;
+            continue;
+        }
+        return Err(ExprError::UnexpectedChar(c));
+    }
+    Ok(out)
+}
+
+fn infix_binding_power(op: &str) -> Option<(u8, u8)> {
+    Some(match op {
+        "||" => (1, 2),
+        "&&" => (3, 4),
+        "|" => (5, 6),
+        "^" => (7, 8),
+        "&" => (9, 10),
+        "=" | "!=" | "<" | "<=" | ">" | ">=" => (11, 12),
+        "+" | "-" => (13, 14),
+        "*" | "/" | "%" => (15, 16),
+        "**" => (18, 17), // right-associative
+        _ => return None,
+    })
+}
+
+fn binop_of(op: &str) -> Option<BinOp> {
+    Some(match op {
+        "**" => BinOp::Pow,
+        "*" => BinOp::Mul,
+        "/" => BinOp::Div,
+        "%" => BinOp::Mod,
+        "+" => BinOp::Add,
+        "-" => BinOp::Sub,
+        "&" => BinOp::BitAnd,
+        "^" => BinOp::BitXor,
+        "|" => BinOp::BitOr,
+        "&&" => BinOp::LogicalAnd,
+        "||" => BinOp::LogicalOr,
+        "=" => BinOp::Eq,
+        "!=" => BinOp::Ne,
+        "<" => BinOp::Lt,
+        "<=" => BinOp::Le,
+        ">" => BinOp::Gt,
+        ">=" => BinOp::Ge,
+        _ => return None,
+    })
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+
+    fn peek_op(&self) -> Option<&'static str> {
+        match self.peek() {
+            Some(Token::Op(op)) => Some(op),
+            _ => None,
+        }
+    }
+
+    fn eat_op(&mut self, op: &str) -> bool {
+        if self.peek_op() == Some(op) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn parse_bp(&mut self, min_bp: u8) -> Result<Expr, ExprError> {
+        let mut lhs = self.parse_prefix()?;
+        while let Some(op) = self.peek_op() {
+            let Some((lbp, rbp)) = infix_binding_power(op) else {
+                break;
+            };
+            if lbp < min_bp {
+                break;
+            }
+            self.pos += 1;
+            let rhs = self.parse_bp(rbp)?;
+            let Some(kind) = binop_of(op) else { break };
+            lhs = Expr::Binary {
+                op: kind,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn parse_prefix(&mut self) -> Result<Expr, ExprError> {
+        let Some(tok) = self.peek().cloned() else {
+            return Err(ExprError::UnexpectedEnd);
+        };
+        match tok {
+            Token::Int(v) => {
+                self.pos += 1;
+                Ok(Expr::Int(v))
+            }
+            Token::Float(v) => {
+                self.pos += 1;
+                Ok(Expr::Float(v))
+            }
+            Token::Str(s) => {
+                self.pos += 1;
+                Ok(Expr::Str(s))
+            }
+            Token::Ident(name) => {
+                self.pos += 1;
+                if self.peek_op() == Some("(") {
+                    self.pos += 1;
+                    let mut args = Vec::new();
+                    if self.peek_op() != Some(")") {
+                        loop {
+                            args.push(self.parse_bp(0)?);
+                            if self.eat_op(",") {
+                                continue;
+                            }
+                            break;
+                        }
+                    }
+                    if !self.eat_op(")") {
+                        return Err(ExprError::UnexpectedEnd);
+                    }
+                    Ok(Expr::Call { name, args })
+                } else {
+                    Ok(Expr::Ident(name))
+                }
+            }
+            Token::Op("(") => {
+                self.pos += 1;
+                let e = self.parse_bp(0)?;
+                if !self.eat_op(")") {
+                    return Err(ExprError::UnexpectedToken("expected )".to_string()));
+                }
+                Ok(e)
+            }
+            Token::Op(op) => {
+                let unary = match op {
+                    "-" => Some(UnaryOp::Neg),
+                    "+" => Some(UnaryOp::Pos),
+                    "!" => Some(UnaryOp::Not),
+                    "~" => Some(UnaryOp::BitNot),
+                    _ => None,
+                };
+                match unary {
+                    Some(kind) => {
+                        self.pos += 1;
+                        let expr = self.parse_bp(17)?;
+                        Ok(Expr::Unary {
+                            op: kind,
+                            expr: Box::new(expr),
+                        })
+                    }
+                    None => Err(ExprError::UnexpectedToken(op.to_string())),
+                }
+            }
+        }
+    }
+}
+
+/// Parses a complete M.U.G.E.N expression string.
+pub fn parse_expression(input: &str) -> Result<Expr, ExprError> {
+    let tokens = tokenize(input)?;
+    if tokens.is_empty() {
+        return Err(ExprError::Empty);
+    }
+    let mut parser = Parser { tokens, pos: 0 };
+    let expr = parser.parse_bp(0)?;
+    if let Some(tok) = parser.peek() {
+        return Err(ExprError::TrailingInput(tok.describe()));
+    }
+    Ok(expr)
+}

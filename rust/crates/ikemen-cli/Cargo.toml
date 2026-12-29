@@ -18,4 +18,5 @@ ikemen-def = { path = "../ikemen-def" }
 ikemen-font = { path = "../ikemen-font" }
 ikemen-sff = { path = "../ikemen-sff" }
 ikemen-snd = { path = "../ikemen-snd" }
+ikemen-vm = { path = "../ikemen-vm" }
 png.workspace = true

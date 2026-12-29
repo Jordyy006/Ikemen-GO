@@ -1,0 +1,369 @@
+//! CNS state file parser: `[Statedef N]` blocks and their `[State N, label]`
+//! controllers, ported from `stateCompileCNS`, `stateDef`, `parseSection` and
+//! `parseTriggerNumber` in `src/compiler.go` (replay-v100 branch).
+
+use ikemen_core::atoi;
+use ikemen_def::IniSection;
+use thiserror::Error;
+
+use crate::expr::{parse_expression, Expr, ExprError};
+
+/// State type (`type` in a StateDef).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateType {
+    S,
+    C,
+    A,
+    L,
+    U,
+}
+
+impl StateType {
+    fn parse(data: &str) -> Result<Self, CnsError> {
+        if data.is_empty() {
+            return Err(CnsError::Message("statetype not specified".into()));
+        }
+        match data.as_bytes()[0].to_ascii_lowercase() {
+            b's' => Ok(Self::S),
+            b'c' => Ok(Self::C),
+            b'a' => Ok(Self::A),
+            b'l' => Ok(Self::L),
+            b'u' => Ok(Self::U),
+            _ => Err(CnsError::Message(format!("Invalid statetype: {data}"))),
+        }
+    }
+}
+
+/// Move type (`movetype`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveType {
+    I,
+    A,
+    H,
+    U,
+}
+
+impl MoveType {
+    fn parse(data: &str) -> Result<Self, CnsError> {
+        if data.is_empty() {
+            return Err(CnsError::Message("movetype not specified".into()));
+        }
+        match data.as_bytes()[0].to_ascii_lowercase() {
+            b'i' => Ok(Self::I),
+            b'a' => Ok(Self::A),
+            b'h' => Ok(Self::H),
+            b'u' => Ok(Self::U),
+            _ => Err(CnsError::Message(format!("Invalid movetype: {data}"))),
+        }
+    }
+}
+
+/// Physics mode (`physics`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Physics {
+    S,
+    C,
+    A,
+    N,
+    U,
+}
+
+impl Physics {
+    fn parse(data: &str) -> Result<Self, CnsError> {
+        if data.is_empty() {
+            return Err(CnsError::Message("physics not specified".into()));
+        }
+        match data.as_bytes()[0].to_ascii_lowercase() {
+            b's' => Ok(Self::S),
+            b'c' => Ok(Self::C),
+            b'a' => Ok(Self::A),
+            b'n' => Ok(Self::N),
+            b'u' => Ok(Self::U),
+            _ => Err(CnsError::Message(format!("Invalid physics type: {data}"))),
+        }
+    }
+}
+
+/// One `[Statedef N]` block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StateDef {
+    pub number: i32,
+    pub state_type: Option<StateType>,
+    pub move_type: Option<MoveType>,
+    pub physics: Option<Physics>,
+    /// `anim` expression, if present.
+    pub anim: Option<Expr>,
+    /// `ctrl` expression, if present.
+    pub ctrl: Option<Expr>,
+    pub juggle: Option<i32>,
+    /// All raw parameters of the block.
+    pub params: IniSection,
+}
+
+impl StateDef {
+    fn from_section(number: i32, params: IniSection) -> Result<Self, CnsError> {
+        let state_type = match params.get("type") {
+            Some(d) => Some(StateType::parse(d)?),
+            None => None,
+        };
+        let move_type = match params.get("movetype") {
+            Some(d) => Some(MoveType::parse(d)?),
+            None => None,
+        };
+        let physics = match params.get("physics") {
+            Some(d) => Some(Physics::parse(d)?),
+            None => None,
+        };
+        let anim = parse_opt_expr(params.get("anim"))?;
+        let ctrl = parse_opt_expr(params.get("ctrl"))?;
+        let juggle = params.get("juggle").map(atoi);
+        Ok(Self {
+            number,
+            state_type,
+            move_type,
+            physics,
+            anim,
+            ctrl,
+            juggle,
+            params,
+        })
+    }
+}
+
+fn parse_opt_expr(data: Option<&str>) -> Result<Option<Expr>, CnsError> {
+    match data {
+        Some(d) if !d.is_empty() => Ok(Some(parse_expression(d)?)),
+        _ => Ok(None),
+    }
+}
+
+/// One trigger line. `number == 0` means `triggerall`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trigger {
+    pub number: i32,
+    pub expr: Expr,
+    pub source: String,
+}
+
+/// One `[State N, label]` controller block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Controller {
+    pub name: String,
+    pub triggers: Vec<Trigger>,
+    pub params: IniSection,
+    pub persistent: i32,
+    pub ignore_hit_pause: Option<bool>,
+    /// Original header text, e.g. `state 200, 1`.
+    pub source: String,
+}
+
+/// A StateDef and all the controllers that belong to it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StateEntry {
+    pub def: StateDef,
+    pub controllers: Vec<Controller>,
+}
+
+/// A parsed `.cns` file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CnsFile {
+    pub states: Vec<StateEntry>,
+}
+
+/// CNS syntax error.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum CnsError {
+    #[error("{0}")]
+    Message(String),
+    #[error("expression error: {0}")]
+    Expr(#[from] ExprError),
+}
+
+impl CnsFile {
+    /// Parses a complete CNS text.
+    pub fn parse(text: &str) -> Result<CnsFile, CnsError> {
+        let lines: Vec<String> = text.split('\n').map(|s| s.trim().to_string()).collect();
+        let mut out = CnsFile::default();
+        let mut i = 0usize;
+
+        while i < lines.len() {
+            let header = stripped_lower(&lines[i]);
+            let Some(number) = parse_statedef_header(&header) else {
+                i += 1;
+                continue;
+            };
+            i += 1;
+            let pairs = parse_kv_section(&lines, &mut i);
+            let params = section_from_pairs(&pairs);
+            let def = StateDef::from_section(number, params)?;
+            let mut controllers = Vec::new();
+
+            while i < lines.len() {
+                let h = stripped_lower(&lines[i]);
+                if !h.starts_with('[') {
+                    i += 1;
+                    continue;
+                }
+                if !(h.len() >= 7 && h.starts_with("[state ")) {
+                    break;
+                }
+                let source = h[1..h.len() - 1].trim().to_string();
+                i += 1;
+                let pairs = parse_kv_section(&lines, &mut i);
+                controllers.push(build_controller(&source, pairs)?);
+            }
+
+            out.states.push(StateEntry { def, controllers });
+        }
+        Ok(out)
+    }
+
+    /// Finds the first StateDef with the given state number.
+    pub fn state_def(&self, number: i32) -> Option<&StateDef> {
+        self.states
+            .iter()
+            .map(|s| &s.def)
+            .find(|d| d.number == number)
+    }
+
+    /// Total number of controllers across all blocks.
+    pub fn controller_count(&self) -> usize {
+        self.states.iter().map(|s| s.controllers.len()).sum()
+    }
+}
+
+fn stripped_lower(line: &str) -> String {
+    line.split(';').next().unwrap_or("").trim().to_lowercase()
+}
+
+/// `[Statedef N]` -> N (the header must end with `]`).
+fn parse_statedef_header(header: &str) -> Option<i32> {
+    let bytes = header.as_bytes();
+    if bytes.len() < 11 || bytes[0] != b'[' || !header.ends_with(']') {
+        return None;
+    }
+    if &header[1..10] != "statedef " {
+        return None;
+    }
+    let rest = &header[10..header.len() - 1];
+    let token = rest
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .find(|t| !t.is_empty())?;
+    Some(atoi(token))
+}
+
+/// Finds '=' outside parentheses (`findTopLevelEqual` in `parseSection`).
+fn find_top_level_equal(s: &str) -> Option<usize> {
+    let mut uneven = 0i32;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => uneven += 1,
+            ')' => {
+                if uneven > 0 {
+                    uneven -= 1;
+                }
+            }
+            '=' if uneven == 0 => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Collects `key = value` pairs until the next `[` header. First key wins,
+/// keys are lowercased and comments (`;`) stripped, like `IniSection.Parse`.
+fn parse_kv_section(lines: &[String], i: &mut usize) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    while *i < lines.len() {
+        if lines[*i].starts_with('[') {
+            break;
+        }
+        let line = lines[*i].split(';').next().unwrap_or("").trim();
+        if let Some(eq) = find_top_level_equal(line) {
+            if eq > 0 {
+                let name = line[..eq].trim().to_lowercase();
+                let data = line[eq + 1..].trim().to_string();
+                if !pairs.iter().any(|(k, _)| *k == name) {
+                    pairs.push((name, data));
+                }
+            }
+        }
+        *i += 1;
+    }
+    pairs
+}
+
+fn section_from_pairs(pairs: &[(String, String)]) -> IniSection {
+    let mut section = IniSection::new();
+    for (k, v) in pairs {
+        section.insert(k, v.clone());
+    }
+    section
+}
+
+/// Parses `triggerall` / `triggerN` (`parseTriggerNumber`).
+pub fn parse_trigger_number(name: &str) -> Option<(i32, bool)> {
+    let suffix = name.strip_prefix("trigger")?;
+    if suffix == "all" {
+        return Some((0, true));
+    }
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n: i64 = suffix.parse().ok()?;
+    if !(1..=65536).contains(&n) {
+        return None;
+    }
+    Some((n as i32, false))
+}
+
+fn build_controller(source: &str, pairs: Vec<(String, String)>) -> Result<Controller, CnsError> {
+    let mut name = String::new();
+    let mut triggers: Vec<Trigger> = Vec::new();
+    let mut params = IniSection::new();
+    let mut persistent: i32 = 1;
+    let mut ignore_hit_pause = None;
+
+    for (key, data) in pairs {
+        match key.as_str() {
+            "type" => name = data.trim().to_lowercase(),
+            "persistent" => {
+                let p = atoi(&data);
+                persistent = if p > 128 {
+                    1
+                } else if p != 1 {
+                    if p <= 0 {
+                        i32::MAX
+                    } else {
+                        p
+                    }
+                } else {
+                    1
+                };
+            }
+            "ignorehitpause" => ignore_hit_pause = Some(atoi(&data) != 0),
+            k if k.starts_with("trigger") => {
+                let Some((number, is_all)) = parse_trigger_number(k) else {
+                    return Err(CnsError::Message(format!("Invalid trigger name: {k}")));
+                };
+                let expr = parse_expression(&data)
+                    .map_err(|e| CnsError::Message(format!("trigger {k}: {e}")))?;
+                triggers.push(Trigger {
+                    number: if is_all { 0 } else { number },
+                    expr,
+                    source: data,
+                });
+            }
+            _ => params.insert(&key, data),
+        }
+    }
+    triggers.sort_by_key(|t| t.number);
+    Ok(Controller {
+        name,
+        triggers,
+        params,
+        persistent,
+        ignore_hit_pause,
+        source: source.to_string(),
+    })
+}

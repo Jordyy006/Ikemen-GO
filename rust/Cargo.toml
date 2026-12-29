@@ -7,6 +7,7 @@ members = [
     "crates/ikemen-snd",
     "crates/ikemen-def",
     "crates/ikemen-font",
+    "crates/ikemen-vm",
     "crates/ikemen-cli",
 ]
 

@@ -72,6 +72,7 @@ dependencies = [
  "ikemen-font",
  "ikemen-sff",
  "ikemen-snd",
+ "ikemen-vm",
  "png",
 ]
 
@@ -108,6 +109,15 @@ dependencies = [
 name = "ikemen-snd"
 version = "0.1.0"
 dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "ikemen-vm"
+version = "0.1.0"
+dependencies = [
+ "ikemen-core",
+ "ikemen-def",
  "thiserror",
 ]
 

@@ -20,6 +20,7 @@ use ikemen_def::IniDocument;
 use ikemen_font::Fnt;
 use ikemen_sff::{Sff, SffKind, Sprite};
 use ikemen_snd::Snd;
+use ikemen_vm::CnsFile;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
         "snd-info" => cmd_snd_info(args.get(1)),
         "def-info" => cmd_def_info(args.get(1)),
         "font-info" => cmd_font_info(&args),
+        "cns-info" => cmd_cns_info(args.get(1)),
         other => {
             eprintln!("unknown command: {other}");
             return ExitCode::from(2);
@@ -175,6 +177,36 @@ fn cmd_snd_info(path: Option<&String>) -> Result<(), String> {
     }
     if snd.sounds.len() > 40 {
         println!("  ... {} more", snd.sounds.len() - 40);
+    }
+    Ok(())
+}
+
+fn cmd_cns_info(path: Option<&String>) -> Result<(), String> {
+    let path = path.ok_or("usage: ikemen-rs cns-info <file.cns>")?;
+    let text = fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let file = CnsFile::parse(&text).map_err(|e| e.to_string())?;
+    println!("file: {path}");
+    println!("statedefs: {}", file.states.len());
+    println!("controllers: {}", file.controller_count());
+    for entry in &file.states {
+        let def = &entry.def;
+        println!(
+            "  statedef {}: type={:?} movetype={:?} physics={:?} controllers={}",
+            def.number,
+            def.state_type,
+            def.move_type,
+            def.physics,
+            entry.controllers.len()
+        );
+        for ctrl in &entry.controllers {
+            println!(
+                "    [{}] type={} triggers={} persistent={}",
+                ctrl.source,
+                ctrl.name,
+                ctrl.triggers.len(),
+                ctrl.persistent
+            );
+        }
     }
     Ok(())
 }
