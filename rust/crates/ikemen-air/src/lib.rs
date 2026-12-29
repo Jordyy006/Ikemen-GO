@@ -456,6 +456,27 @@ fn read_action(
     (Some(no), Some(a), err)
 }
 
+/// Returns the animation frame displayed at `time` (`animtime`), honoring the
+/// loop (`loopstart`/`totaltime`/`looptime`) computed by `read_animation`.
+pub fn frame_at(anim: &Animation, time: i32) -> Option<&AnimFrame> {
+    if anim.frames.is_empty() {
+        return None;
+    }
+    let mut t = time.max(0);
+    if anim.totaltime != -1 && anim.looptime > 0 && t >= anim.totaltime {
+        t = anim.prelooptime + (t - anim.prelooptime) % anim.looptime;
+    }
+    let mut acc: i32 = 0;
+    for f in &anim.frames {
+        let dur = if f.time < 0 { i32::MAX / 2 } else { f.time };
+        if t < acc.saturating_add(dur) {
+            return Some(f);
+        }
+        acc = acc.saturating_add(dur);
+    }
+    anim.frames.last()
+}
+
 /// A table of actions keyed by action number (`AnimationTable`).
 #[derive(Debug, Clone, Default)]
 pub struct AnimationTable {

@@ -1,0 +1,14 @@
+[package]
+name = "ikemen-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ikemen-air = { path = "../ikemen-air" }
+ikemen-sff = { path = "../ikemen-sff" }
+png.workspace = true

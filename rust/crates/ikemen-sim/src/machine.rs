@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use ikemen_air::{AnimFrame, Animation, AnimationTable};
+use ikemen_air::{frame_at, AnimFrame, AnimationTable};
 use ikemen_state::{CharState, HitDefRun};
 use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
@@ -336,27 +336,6 @@ fn physics_to_state_type(p: Physics) -> StateType {
         Physics::N => StateType::N,
         Physics::U => StateType::U,
     }
-}
-
-/// Returns the animation frame displayed at `time` (`animtime`), honoring the
-/// loop (`loopstart`/`totaltime`/`looptime`) computed by `ikemen-air`.
-pub fn frame_at(anim: &Animation, time: i32) -> Option<&AnimFrame> {
-    if anim.frames.is_empty() {
-        return None;
-    }
-    let mut t = time.max(0);
-    if anim.totaltime != -1 && anim.looptime > 0 && t >= anim.totaltime {
-        t = anim.prelooptime + (t - anim.prelooptime) % anim.looptime;
-    }
-    let mut acc: i32 = 0;
-    for f in &anim.frames {
-        let dur = if f.time < 0 { i32::MAX / 2 } else { f.time };
-        if t < acc.saturating_add(dur) {
-            return Some(f);
-        }
-        acc = acc.saturating_add(dur);
-    }
-    anim.frames.last()
 }
 
 fn world_boxes(boxes: &[[f32; 4]], pos: [f32; 2], facing: f32) -> Vec<[f32; 4]> {

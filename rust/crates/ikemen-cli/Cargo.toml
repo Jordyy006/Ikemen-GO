@@ -16,6 +16,7 @@ path = "src/main.rs"
 ikemen-air = { path = "../ikemen-air" }
 ikemen-def = { path = "../ikemen-def" }
 ikemen-font = { path = "../ikemen-font" }
+ikemen-render = { path = "../ikemen-render" }
 ikemen-sff = { path = "../ikemen-sff" }
 ikemen-snd = { path = "../ikemen-snd" }
 ikemen-vm = { path = "../ikemen-vm" }

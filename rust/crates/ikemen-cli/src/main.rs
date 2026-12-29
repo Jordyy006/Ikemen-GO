@@ -18,6 +18,7 @@ use std::process::ExitCode;
 use ikemen_air::AnimationTable;
 use ikemen_def::IniDocument;
 use ikemen_font::Fnt;
+use ikemen_render::Canvas;
 use ikemen_sff::{Sff, SffKind, Sprite};
 use ikemen_snd::Snd;
 use ikemen_vm::CnsFile;
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
         "def-info" => cmd_def_info(args.get(1)),
         "font-info" => cmd_font_info(&args),
         "cns-info" => cmd_cns_info(args.get(1)),
+        "render" => cmd_render(&args),
         other => {
             eprintln!("unknown command: {other}");
             return ExitCode::from(2);
@@ -178,6 +180,26 @@ fn cmd_snd_info(path: Option<&String>) -> Result<(), String> {
     if snd.sounds.len() > 40 {
         println!("  ... {} more", snd.sounds.len() - 40);
     }
+    Ok(())
+}
+
+fn cmd_render(args: &[String]) -> Result<(), String> {
+    if args.len() < 6 {
+        return Err("usage: ikemen-rs render <file.sff> <file.air> <anim> <time> <out.png>".into());
+    }
+    let sff_data = read_file(&args[1])?;
+    let sff = Sff::open(&sff_data, SffKind::Other).map_err(|e| e.to_string())?;
+    let air_text =
+        fs::read_to_string(&args[2]).map_err(|e| format!("cannot read {}: {e}", args[2]))?;
+    let (anims, _warnings) = AnimationTable::from_text(&args[2], &air_text, false);
+    let anim: i32 = args[3].parse().map_err(|_| "anim must be an i32")?;
+    let time: i32 = args[4].parse().map_err(|_| "time must be an i32")?;
+    let out = &args[5];
+    let mut canvas = Canvas::new(320, 240);
+    canvas.clear([0, 0, 0, 255]);
+    let drawn = canvas.draw_anim_frame(&sff, &anims, anim, time, 160, 200, false);
+    canvas.save_png(out)?;
+    println!("rendered anim {anim} at time {time} (drawn={drawn}) -> {out}");
     Ok(())
 }
 

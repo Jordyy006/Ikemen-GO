@@ -47,7 +47,11 @@ premier push et la première CI depuis cette règle.
   Gate atteinte : un round simulé sans rendu. Simplifications restantes :
   GetHitVar générique (fall/guard paramétrés), win poses, vrai stage
   multi-couches, hitboxes multiples.
-- M5–M8 : non commencés.
+- M5 : **en cours** — `ikemen-render` : canvas RGBA8 logiciel, blit de
+  sprites SFF (indexés + palette, RGBA) avec alpha et miroir, `draw_anim_frame`
+  (frame AIR courante + offsets), export PNG, CLI `render`. Reste : backend
+  D3D11 via `windows` crate (présentation de ce même canvas), win/scene UI.
+- M6–M8 : non commencés.
 
 Cumul atteint : M0 8 + M1 7 + M2 15 + M3 22 + M4 20 = **72 %** → premier push
 et première CI autorisée à ce stade (règle des 70 %).
