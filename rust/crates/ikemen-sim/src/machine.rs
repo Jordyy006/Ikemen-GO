@@ -380,6 +380,20 @@ fn boxes_overlap(a: &[[f32; 4]], b: &[[f32; 4]]) -> bool {
     })
 }
 
+/// Reduced camera: horizontal center of the alive characters, clamped to the
+/// stage bounds (`camera.go` follow logic, without zoom/vertical logic yet).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self { x: 0.0, y: 0.0 }
+    }
+}
+
 /// Tick-driven simulation over a compiled [`StateTable`].
 #[derive(Debug, Clone)]
 pub struct Sim {
@@ -389,6 +403,9 @@ pub struct Sim {
     /// Vertical acceleration for aerial physics (`yaccel`, M.U.G.E.N default 0.44).
     pub gravity: f32,
     pub frame: i32,
+    pub camera: Camera,
+    /// Horizontal camera clamp `[left, right]`.
+    pub stage_bounds: [f32; 2],
 }
 
 impl Default for Sim {
@@ -399,6 +416,8 @@ impl Default for Sim {
             anims: AnimationTable::default(),
             gravity: 0.44,
             frame: 0,
+            camera: Camera::default(),
+            stage_bounds: [-160.0, 160.0],
         }
     }
 }
@@ -421,12 +440,51 @@ impl Sim {
     /// Advances every character by one tick, then physics and hit resolution.
     pub fn tick(&mut self) -> Result<(), EvalError> {
         for i in 0..self.chars.len() {
-            self.tick_char(i)?;
+            if self.chars[i].hitpause > 0 {
+                self.chars[i].hitpause -= 1; // frozen this tick
+            } else {
+                self.tick_char(i)?;
+            }
         }
         self.apply_physics();
         self.resolve_hits();
+        self.update_camera();
         self.frame += 1;
         Ok(())
+    }
+
+    /// Winner index once at least one character is out of life and at most one
+    /// is still standing. `None` while the round is still running.
+    pub fn winner(&self) -> Option<usize> {
+        let mut dead = false;
+        let mut alive = None;
+        for (i, c) in self.chars.iter().enumerate() {
+            if c.life <= 0 {
+                dead = true;
+            } else {
+                alive = Some(i);
+            }
+        }
+        if dead {
+            alive
+        } else {
+            None
+        }
+    }
+
+    fn update_camera(&mut self) {
+        let mut sum = 0.0f32;
+        let mut count = 0u32;
+        for c in &self.chars {
+            if c.life > 0 {
+                sum += c.pos[0];
+                count += 1;
+            }
+        }
+        if count > 0 {
+            let cx = sum / count as f32;
+            self.camera.x = cx.clamp(self.stage_bounds[0], self.stage_bounds[1]);
+        }
     }
 
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
@@ -448,6 +506,9 @@ impl Sim {
         } else {
             self.chars[i].state.time += 1;
             self.chars[i].anim_time += 1;
+        }
+        if self.chars[i].hitstun > 0 {
+            self.chars[i].hitstun -= 1;
         }
         Ok(())
     }
@@ -479,6 +540,9 @@ impl Sim {
     fn apply_physics(&mut self) {
         let gravity = self.gravity;
         for ch in &mut self.chars {
+            if ch.hitpause > 0 {
+                continue; // frozen while hitpaused
+            }
             match ch.state.physics {
                 StateType::N | StateType::U => {}
                 StateType::A => {
@@ -537,6 +601,7 @@ impl Sim {
                 if let Some(h) = self.chars[a].hitdef.as_mut() {
                     h.already_hit = true;
                 }
+                self.chars[a].hitpause = 3;
                 let def = &mut self.chars[d];
                 def.life = def.life.saturating_sub(hd.damage);
                 def.state.prev_no = def.state.no;
@@ -546,6 +611,8 @@ impl Sim {
                 def.anim_time = 0;
                 def.vel = [facing * 2.0, -4.0];
                 def.hitdef = None;
+                def.hitstun = 12;
+                def.hitpause = 3;
                 break;
             }
         }

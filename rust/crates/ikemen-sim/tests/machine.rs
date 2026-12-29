@@ -265,19 +265,57 @@ fn combat_loop_applies_hitdef_damage_and_hitstun() {
     assert_eq!(sim.chars[ib].anim_no, 5000);
     assert_eq!(sim.chars[ib].vel, [2.0, -4.0]);
 
-    // The hitdef can only hit once.
+    // The hitdef can only hit once; both chars are frozen by hitpause for 3 ticks.
+    let paused_time = sim.chars[ia].state.time;
     sim.tick().unwrap();
     assert_eq!(sim.chars[ib].life, 70);
+    assert_eq!(sim.chars[ia].state.time, paused_time);
 
-    // A leaves state 200 at time 6 (tick 9), B recovers at time 10 (tick 14).
-    for _ in 0..6 {
+    // A leaves state 200 at time 6, B recovers from state 5000 at time >= 10.
+    let mut guard = 0;
+    while sim.chars[ia].state.no != 0 && guard < 30 {
         sim.tick().unwrap();
+        guard += 1;
     }
     assert_eq!(sim.chars[ia].state.no, 0);
-    for _ in 0..5 {
+    guard = 0;
+    while sim.chars[ib].state.no != 0 && guard < 30 {
         sim.tick().unwrap();
+        guard += 1;
     }
     assert_eq!(sim.chars[ib].state.no, 0);
+}
+
+#[test]
+fn winner_is_detected_and_camera_follows_alive_char() {
+    let table = compiled(combat_cns());
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+
+    let a = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    let ia = sim.add_char(a);
+    let b = CharState {
+        life: 20, // lethal hit
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    assert_eq!(sim.winner(), None);
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert!(sim.chars[ib].life <= 0);
+    assert_eq!(sim.winner(), Some(ia));
+
+    // Dead char is not counted for the camera: it follows the survivor.
+    assert_eq!(sim.camera.x, sim.chars[ia].pos[0].clamp(-160.0, 160.0));
 }
 
 #[test]

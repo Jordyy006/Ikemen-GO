@@ -100,6 +100,10 @@ pub struct CharState {
     pub pending_state: Option<i32>,
     /// Active attack definition, cleared when the character changes state.
     pub hitdef: Option<HitDefRun>,
+    /// Remaining hitstun ticks (reduced `GetHitVar`), set by a successful hit.
+    pub hitstun: i32,
+    /// Remaining hitpause ticks: the character is frozen while > 0.
+    pub hitpause: i32,
 }
 
 impl Default for CharState {
@@ -118,6 +122,8 @@ impl Default for CharState {
             fvars: vec![0.0; DEFAULT_FVAR_COUNT],
             pending_state: None,
             hitdef: None,
+            hitstun: 0,
+            hitpause: 0,
         }
     }
 }
@@ -245,6 +251,8 @@ impl GameState {
                 }
                 None => bytes.push(0),
             }
+            bytes.extend_from_slice(&c.hitstun.to_le_bytes());
+            bytes.extend_from_slice(&c.hitpause.to_le_bytes());
         }
         fnv1a32(&bytes)
     }
