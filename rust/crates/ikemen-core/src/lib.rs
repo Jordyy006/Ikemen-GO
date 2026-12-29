@@ -5,7 +5,11 @@
 //! rectangles exactly like the Go engine does.
 
 pub mod num;
+pub mod rand;
 pub mod rect;
+pub mod text;
 
 pub use num::{atof, atoi, is_int, is_numeric, I_ERR, I_MAX};
+pub use rand::Rng;
 pub use rect::normalize_rect;
+pub use text::{section_name, split_and_trim};

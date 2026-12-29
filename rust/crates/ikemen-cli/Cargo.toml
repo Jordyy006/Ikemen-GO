@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 ikemen-air = { path = "../ikemen-air" }
+ikemen-def = { path = "../ikemen-def" }
+ikemen-font = { path = "../ikemen-font" }
 ikemen-sff = { path = "../ikemen-sff" }
 ikemen-snd = { path = "../ikemen-snd" }
 png.workspace = true

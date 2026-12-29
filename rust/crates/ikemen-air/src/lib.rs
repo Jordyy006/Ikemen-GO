@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+pub use ikemen_core::section_name;
 use ikemen_core::{atof, atoi, is_numeric};
 
 /// Blend types (`TransType` in `src/image.go`).
@@ -251,25 +252,6 @@ impl Default for Animation {
             prelooptime: 0,
             copy_action: -1,
         }
-    }
-}
-
-/// `SectionName`: splits `[name rest]` into `("name ", "rest")`, lowercasing the name.
-pub fn section_name(sec: &str) -> (String, String) {
-    if sec.is_empty() || !sec.starts_with('[') {
-        return (String::new(), String::new());
-    }
-    let trimmed = sec.split(';').next().unwrap_or("").trim();
-    if !trimmed.ends_with(']') {
-        return (String::new(), String::new());
-    }
-    let Some(close) = trimmed.find(']') else {
-        return (String::new(), String::new());
-    };
-    let inner = &trimmed[1..close];
-    match inner.find(' ') {
-        Some(i) => (inner[..=i].to_lowercase(), inner[i + 1..].to_string()),
-        None => (inner.to_lowercase(), String::new()),
     }
 }
 

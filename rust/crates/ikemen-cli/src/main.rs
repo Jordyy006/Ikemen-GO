@@ -5,20 +5,28 @@
 //! ikemen-rs sff-export <file.sff> <group> <number> <out.png>
 //! ikemen-rs air-info <file.air>
 //! ikemen-rs snd-info <file.snd>
+//! ikemen-rs def-info <file.def>
+//! ikemen-rs font-info <file.def|file.fnt> [sff-file]
 //! ```
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 
 use ikemen_air::AnimationTable;
+use ikemen_def::IniDocument;
+use ikemen_font::Fnt;
 use ikemen_sff::{Sff, SffKind, Sprite};
 use ikemen_snd::Snd;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
-        eprintln!("usage: ikemen-rs <sff-info|sff-export|air-info|snd-info> ...");
+        eprintln!(
+            "usage: ikemen-rs <sff-info|sff-export|air-info|snd-info|def-info|font-info> ..."
+        );
         return ExitCode::from(2);
     };
     let result = match cmd {
@@ -26,6 +34,8 @@ fn main() -> ExitCode {
         "sff-export" => cmd_sff_export(&args),
         "air-info" => cmd_air_info(args.get(1)),
         "snd-info" => cmd_snd_info(args.get(1)),
+        "def-info" => cmd_def_info(args.get(1)),
+        "font-info" => cmd_font_info(&args),
         other => {
             eprintln!("unknown command: {other}");
             return ExitCode::from(2);
@@ -165,6 +175,68 @@ fn cmd_snd_info(path: Option<&String>) -> Result<(), String> {
     }
     if snd.sounds.len() > 40 {
         println!("  ... {} more", snd.sounds.len() - 40);
+    }
+    Ok(())
+}
+
+fn cmd_def_info(path: Option<&String>) -> Result<(), String> {
+    let path = path.ok_or("usage: ikemen-rs def-info <file.def>")?;
+    let text = fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let doc = IniDocument::parse(&text);
+    println!("file: {path}");
+    println!("sections: {}", doc.blocks.len());
+    for block in &doc.blocks {
+        println!(
+            "  [{}] {} ({} keys)",
+            block.name,
+            block.subname,
+            block.section.entries.len()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_font_info(args: &[String]) -> Result<(), String> {
+    let path = args
+        .get(1)
+        .ok_or("usage: ikemen-rs font-info <file.def|file.fnt> [sff-file]")?;
+    let data = read_file(path)?;
+    let fnt = if data.starts_with(b"ElecbyteFnt\0") {
+        Fnt::load_v1(&data).map_err(|e| e.to_string())?
+    } else {
+        let text = fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        let sff_data = match args.get(2) {
+            Some(sff_path) => Some(read_file(sff_path)?),
+            None => {
+                let sibling = Path::new(path).with_extension("sff");
+                if sibling.exists() {
+                    Some(
+                        fs::read(&sibling)
+                            .map_err(|e| format!("cannot read {}: {e}", sibling.display()))?,
+                    )
+                } else {
+                    None
+                }
+            }
+        };
+        Fnt::load_v2(&text, sff_data.as_deref(), 0).map_err(|e| e.to_string())?
+    };
+    println!("file: {path}");
+    println!(
+        "type: {} bank: {} size: {}x{} spacing: {},{} colors: {}",
+        fnt.def.font_type,
+        fnt.def.bank_type,
+        fnt.def.size[0],
+        fnt.def.size[1],
+        fnt.def.spacing[0],
+        fnt.def.spacing[1],
+        fnt.def.colors
+    );
+    println!("palette banks: {}", fnt.palettes.len());
+    let glyphs: usize = fnt.images.values().map(BTreeMap::len).sum();
+    println!("glyphs: {glyphs}");
+    for (bank, chars) in &fnt.images {
+        println!("  bank {bank}: {} chars", chars.len());
     }
     Ok(())
 }

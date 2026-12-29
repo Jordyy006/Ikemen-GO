@@ -68,6 +68,8 @@ name = "ikemen-cli"
 version = "0.1.0"
 dependencies = [
  "ikemen-air",
+ "ikemen-def",
+ "ikemen-font",
  "ikemen-sff",
  "ikemen-snd",
  "png",
@@ -76,6 +78,23 @@ dependencies = [
 [[package]]
 name = "ikemen-core"
 version = "0.1.0"
+
+[[package]]
+name = "ikemen-def"
+version = "0.1.0"
+dependencies = [
+ "ikemen-core",
+]
+
+[[package]]
+name = "ikemen-font"
+version = "0.1.0"
+dependencies = [
+ "ikemen-core",
+ "ikemen-def",
+ "ikemen-sff",
+ "thiserror",
+]
 
 [[package]]
 name = "ikemen-sff"

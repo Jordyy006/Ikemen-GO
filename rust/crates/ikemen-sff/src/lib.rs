@@ -15,11 +15,13 @@
 //! ```
 
 mod error;
+pub mod pcx;
 mod reader;
 mod sff;
 mod sprite;
 
 pub use error::SffError;
+pub use pcx::{decode_pcx_image, PcxImage};
 pub use sff::{Sff, SffHeader, SffKind};
 pub use sprite::{Pixels, Sprite};
 
