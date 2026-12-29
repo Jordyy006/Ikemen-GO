@@ -21,8 +21,8 @@ been proven.
 | INI/DEF sections | `common.go` (`IniSection`) | `ikemen-def` | ported — unit tests only |
 | FNT v1 / v2 fonts | `font.go` | `ikemen-font` | ported — synthetic FNT v1 + repo `font/default-3x5.{def,sff}` |
 | Rollback state skeleton | `state.go`, `char.go` (`StateState`) | `ikemen-state` | skeleton — fields added as the corresponding Go code is ported |
-| CNS parsing + trigger expressions | `compiler.go` | `ikemen-vm` | expression/CNS block parser ported — synthetic CNS fixtures only; bytecode emission and execution **not started** |
-| VM execution + `Char` | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | **planned** — 158 `Run` functions take `*Char` directly: VM and `char.go` are one unit |
+| CNS parsing + trigger expressions | `compiler.go` | `ikemen-vm` | parser porté (fixtures CNS synthétiques) + compilation des triggers en bytecode (pile) |
+| VM + `Char` (début) | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | VM à pile + boucle de tick `Sim` ; **8 contrôleurs sur 158** (`ChangeState`, `VarSet`, `FVarSet`, `VelSet`, `PosAdd`, `LifeAdd`, `PowerAdd`, `CtrlSet`) ; match scripté exécuté en test. Le reste de `char.go` (HitDef, physique, anim, collisions) reste à porter |
 | Renderer (D3D11) | `render_d3d11_windows.go` | `ikemen-render` | **planned** — D3D11 through the `windows` crate to continue this branch's backend; wgpu dropped its DX11 backend so it is not the path here |
 | Audio, input, video, Lua | `audio_sdl.go`, `input.go`, `video_ffmpeg.go`, `script.go` | — | planned (rodio/kira, mlua, ffmpeg-next) |
 | Netplay / rollback | `netplay.go`, `rollback.go` | — | planned (ggrs on top of the flat `Clone` state) |

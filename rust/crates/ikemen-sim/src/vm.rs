@@ -1,0 +1,71 @@
+//! Stack-machine runtime for the bytecode emitted by `ikemen-vm::bytecode`.
+
+use ikemen_state::CharState;
+use ikemen_vm::bytecode::Op;
+
+use crate::eval::{apply_call, eval_binary_values, eval_ident, eval_unary_value, EvalError, Value};
+
+/// Executes compiled ops against the character state and returns the top value.
+pub fn run(ops: &[Op], ch: &CharState) -> Result<Value, EvalError> {
+    let mut stack: Vec<Value> = Vec::new();
+    let mut pc = 0usize;
+
+    while pc < ops.len() {
+        match &ops[pc] {
+            Op::PushInt(v) => {
+                stack.push(Value::Int(*v));
+                pc += 1;
+            }
+            Op::PushFloat(v) => {
+                stack.push(Value::Float(*v));
+                pc += 1;
+            }
+            Op::PushStr(s) => {
+                stack.push(Value::Str(s.clone()));
+                pc += 1;
+            }
+            Op::LoadIdent(name) => {
+                stack.push(eval_ident(name, ch)?);
+                pc += 1;
+            }
+            Op::Call { name, argc } => {
+                let n = usize::from(*argc);
+                if stack.len() < n {
+                    return Err(EvalError::StackUnderflow);
+                }
+                let args = stack.split_off(stack.len() - n);
+                stack.push(apply_call(name, &args, ch)?);
+                pc += 1;
+            }
+            Op::Unary(op) => {
+                let v = stack.pop().ok_or(EvalError::StackUnderflow)?;
+                stack.push(eval_unary_value(*op, v));
+                pc += 1;
+            }
+            Op::Binary(op) => {
+                let r = stack.pop().ok_or(EvalError::StackUnderflow)?;
+                let l = stack.pop().ok_or(EvalError::StackUnderflow)?;
+                stack.push(eval_binary_values(*op, l, r)?);
+                pc += 1;
+            }
+            Op::Jump(target) => pc = *target,
+            Op::JumpIfFalse(target) => {
+                let v = stack.pop().ok_or(EvalError::StackUnderflow)?;
+                if v.truthy() {
+                    pc += 1;
+                } else {
+                    pc = *target;
+                }
+            }
+            Op::JumpIfTrue(target) => {
+                let v = stack.pop().ok_or(EvalError::StackUnderflow)?;
+                if v.truthy() {
+                    pc = *target;
+                } else {
+                    pc += 1;
+                }
+            }
+        }
+    }
+    stack.pop().ok_or(EvalError::StackUnderflow)
+}

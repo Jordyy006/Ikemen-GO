@@ -4,6 +4,7 @@
 //! controllers, trigger lists and trigger expressions into an AST. Bytecode
 //! compilation and execution (`compiler.go` / `bytecode.go`) build on this.
 
+pub mod bytecode;
 pub mod cns;
 pub mod expr;
 

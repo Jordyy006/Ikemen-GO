@@ -22,7 +22,11 @@ premier push et la première CI depuis cette règle.
 
 - M0 : fait (tests synthétiques pour SFF/SND, données réelles pour AIR/FNT).
 - M1 : squelette en place (champs ajoutés avec le portage de `char.go`).
-- M2 : parseur CNS + AST d'expressions seulement — la compilation en bytecode reste à faire.
-- M3 : évaluateur de triggers + premiers contrôleurs (`ChangeState`, `VarSet`,
-  `FVarSet`, `VelSet`, `PosAdd`, `LifeAdd`, `PowerAdd`, `CtrlSet`).
+- M2 : **fait** — compilation AST → bytecode (`ikemen-vm::bytecode`), exécuteur
+  à pile (`ikemen-sim::vm`), parité AST↔bytecode testée (courts-circuits inclus).
+- M3 : gate « match scripté exécuté » atteint dans `tests/machine.rs`
+  (`Sim::tick` : triggers compilés, `ChangeState`, `VarSet`, `VelSet`,
+  `time++` de état, `anim` d'entrée de state). Couverture : **8 contrôleurs sur
+  158** ; le reste de `char.go` (HitDef, physique, anim, collisions) reste à
+  porter avant de créditer tout le poids de M3.
 - M4–M8 : non commencés.
