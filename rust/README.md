@@ -26,7 +26,7 @@ been proven.
 | Renderer (D3D11) | `render_d3d11_windows.go` | `ikemen-render` | **en cours** — canvas logiciel RGBA8, blit sprites/animations, export PNG, CLI `render` ; backend D3D11 (`windows` crate) restant |
 | Boucle de combat (M4, réduite) | `char.go` (`actionRun`, `posUpdate`), `stage.go`, `camera.go` | `ikemen-sim::machine::Sim` | physique aérienne/sol, collision Clsn1/Clsn2 via frames AIR, HitDef simplifié, hitstun/hitpause, knockback + atterrissage, garde simple, corner push, caméra, round/timer/winner. Gate : round simulé sans rendu |
 | Audio, input, video, Lua | `audio_sdl.go`, `input.go`, `video_ffmpeg.go`, `script.go` | — | planned (rodio/kira, mlua, ffmpeg-next) |
-| Netplay / rollback | `netplay.go`, `rollback.go` | — | planned (ggrs on top of the flat `Clone` state) |
+| Netplay / rollback | `netplay.go`, `rollback.go` | `ikemen-net` | en cours — `RollbackBuffer` (anneau de snapshots, invalidation), `Sim::snapshot/restore`, rejeu déterministe testé ; session ggrs à faire |
 
 ### Validation gap
 

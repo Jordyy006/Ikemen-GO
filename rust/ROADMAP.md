@@ -51,7 +51,13 @@ premier push et la première CI depuis cette règle.
   sprites SFF (indexés + palette, RGBA) avec alpha et miroir, `draw_anim_frame`
   (frame AIR courante + offsets), export PNG, CLI `render`. Reste : backend
   D3D11 via `windows` crate (présentation de ce même canvas), win/scene UI.
-- M6–M8 : non commencés.
+- M6 : non commencé.
+- M7 : **en cours** — `ikemen-net::RollbackBuffer` (anneau de snapshots par
+  frame, `invalidate_after` pour les états spéculatifs), `Sim::snapshot()` /
+  `Sim::restore()`, test de rejeu déterministe (checkpoint frame 5 → 7 ticks
+  → même checksum que le run interrompu). Reste : session ggrs (échange de
+  paquets, prédiction d'inputs), replay.
+- M8 : non commencé.
 
 Cumul atteint : M0 8 + M1 7 + M2 15 + M3 22 + M4 20 = **72 %** → premier push
 et première CI autorisée à ce stade (règle des 70 %).

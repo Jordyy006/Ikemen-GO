@@ -99,6 +99,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ikemen-net"
+version = "0.1.0"
+dependencies = [
+ "ikemen-state",
+]
+
+[[package]]
 name = "ikemen-render"
 version = "0.1.0"
 dependencies = [

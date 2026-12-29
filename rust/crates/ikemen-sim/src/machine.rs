@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use ikemen_air::{frame_at, AnimFrame, AnimationTable};
-use ikemen_state::{CharState, HitDefRun};
+use ikemen_state::{CharState, GameState, HitDefRun};
 use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
 use thiserror::Error;
@@ -462,6 +462,23 @@ impl Sim {
         self.update_round();
         self.frame += 1;
         Ok(())
+    }
+
+    /// Rollback snapshot of the mutable simulation state (frame + chars).
+    /// Round/camera fields are derived and rebuilt on restore.
+    pub fn snapshot(&self) -> GameState {
+        GameState {
+            frame: self.frame,
+            chars: self.chars.clone(),
+            ..GameState::default()
+        }
+    }
+
+    /// Restores a snapshot taken by [`Sim::snapshot`].
+    pub fn restore(&mut self, state: &GameState) {
+        self.frame = state.frame;
+        self.chars = state.chars.clone();
+        self.update_camera();
     }
 
     /// Round end check (`fightscreen` logic, reduced): KO gives the round to

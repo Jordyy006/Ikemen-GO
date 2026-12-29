@@ -492,6 +492,44 @@ fn corner_push_moves_the_attacker_back_at_the_wall() {
 }
 
 #[test]
+fn rollback_restore_and_replay_matches_uninterrupted_run() {
+    let table = compiled(combat_cns());
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let a = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    sim.add_char(b);
+
+    for _ in 0..5 {
+        sim.tick().unwrap();
+    }
+    let checkpoint = sim.snapshot();
+    for _ in 0..7 {
+        sim.tick().unwrap();
+    }
+    let expected = sim.snapshot().checksum();
+
+    // Rollback to frame 5 and replay the same 7 ticks: same final state.
+    sim.restore(&checkpoint);
+    assert_eq!(sim.snapshot().checksum(), checkpoint.checksum());
+    for _ in 0..7 {
+        sim.tick().unwrap();
+    }
+    assert_eq!(sim.snapshot().checksum(), expected);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
