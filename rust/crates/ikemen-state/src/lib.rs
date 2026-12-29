@@ -1,0 +1,217 @@
+//! Rollback-friendly simulation state, designed before the VM is written.
+//!
+//! Ported from `StateState` in `src/char.go` and the snapshot part of
+//! `GameState` in `src/state.go` (replay-v100). Every per-frame value here is
+//! plain `Clone + PartialEq` data: no asset handles, no pointers into caches,
+//! so a snapshot is a cheap clone. Fields are added as the matching Go code is
+//! ported; this is a skeleton, not yet a complete match snapshot.
+
+use ikemen_vm::{MoveType, StateType};
+
+/// Per-character state machine state (`StateState` in `src/char.go`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateState {
+    pub state_type: StateType,
+    pub prev_state_type: StateType,
+    pub move_type: MoveType,
+    pub prev_move_type: MoveType,
+    pub store_move_type: bool,
+    /// Stored as `StateType` in Go (`physics StateType`).
+    pub physics: StateType,
+    pub ps: Vec<i32>,
+    pub no: i32,
+    pub prev_no: i32,
+    pub time: i32,
+}
+
+impl Default for StateState {
+    fn default() -> Self {
+        Self {
+            state_type: StateType::S,
+            prev_state_type: StateType::S,
+            move_type: MoveType::I,
+            prev_move_type: MoveType::I,
+            store_move_type: false,
+            physics: StateType::S,
+            ps: Vec::new(),
+            no: 0,
+            prev_no: 0,
+            time: 0,
+        }
+    }
+}
+
+impl StateState {
+    /// `changeStateType`.
+    pub fn change_state_type(&mut self, t: StateType) {
+        self.prev_state_type = self.state_type;
+        self.state_type = t;
+    }
+
+    /// `changeMoveType`.
+    pub fn change_move_type(&mut self, t: MoveType) {
+        self.prev_move_type = self.move_type;
+        self.move_type = t;
+    }
+
+    /// `clear`: resets to standing/idle/neutral physics.
+    pub fn clear(&mut self) {
+        self.change_state_type(StateType::S);
+        self.change_move_type(MoveType::I);
+        self.physics = StateType::N;
+        self.ps.clear();
+        self.no = 0;
+        self.prev_no = 0;
+        self.time = 0;
+    }
+}
+
+/// Core per-character simulation values. This is a skeleton: only fields that
+/// are needed to prove the snapshot design are present so far.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CharState {
+    pub state: StateState,
+    pub pos: [f32; 2],
+    pub vel: [f32; 2],
+    pub facing: f32,
+    pub life: i32,
+    pub power: i32,
+    pub anim_no: i32,
+    pub anim_time: i32,
+    pub ctrl: bool,
+}
+
+impl Default for CharState {
+    fn default() -> Self {
+        Self {
+            state: StateState::default(),
+            pos: [0.0, 0.0],
+            vel: [0.0, 0.0],
+            facing: 1.0,
+            life: 0,
+            power: 0,
+            anim_no: 0,
+            anim_time: 0,
+            ctrl: true,
+        }
+    }
+}
+
+/// Rollback snapshot of one simulation frame (`GameState` rollback fields).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GameState {
+    pub frame: i32,
+    /// Seed of `ikemen_core::Rng` at the start of the frame.
+    pub rng_seed: i32,
+    pub chars: Vec<CharState>,
+}
+
+impl GameState {
+    /// FNV-1a 32-bit checksum over a canonical byte encoding of the skeleton.
+    /// Mirrors `GameState.Checksum`'s intent (debug equality check).
+    pub fn checksum(&self) -> u32 {
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_slice(&self.frame.to_le_bytes());
+        bytes.extend_from_slice(&self.rng_seed.to_le_bytes());
+        bytes.extend_from_slice(&(self.chars.len() as u32).to_le_bytes());
+        for c in &self.chars {
+            bytes.push(state_type_code(c.state.state_type));
+            bytes.push(state_type_code(c.state.prev_state_type));
+            bytes.push(move_type_code(c.state.move_type));
+            bytes.push(move_type_code(c.state.prev_move_type));
+            bytes.push(u8::from(c.state.store_move_type));
+            bytes.push(state_type_code(c.state.physics));
+            bytes.extend_from_slice(&(c.state.ps.len() as u32).to_le_bytes());
+            for v in &c.state.ps {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            bytes.extend_from_slice(&c.state.no.to_le_bytes());
+            bytes.extend_from_slice(&c.state.prev_no.to_le_bytes());
+            bytes.extend_from_slice(&c.state.time.to_le_bytes());
+            bytes.extend_from_slice(&c.pos[0].to_bits().to_le_bytes());
+            bytes.extend_from_slice(&c.pos[1].to_bits().to_le_bytes());
+            bytes.extend_from_slice(&c.vel[0].to_bits().to_le_bytes());
+            bytes.extend_from_slice(&c.vel[1].to_bits().to_le_bytes());
+            bytes.extend_from_slice(&c.facing.to_bits().to_le_bytes());
+            bytes.extend_from_slice(&c.life.to_le_bytes());
+            bytes.extend_from_slice(&c.power.to_le_bytes());
+            bytes.extend_from_slice(&c.anim_no.to_le_bytes());
+            bytes.extend_from_slice(&c.anim_time.to_le_bytes());
+            bytes.push(u8::from(c.ctrl));
+        }
+        fnv1a32(&bytes)
+    }
+}
+
+fn state_type_code(t: StateType) -> u8 {
+    match t {
+        StateType::S => 0,
+        StateType::C => 1,
+        StateType::A => 2,
+        StateType::L => 3,
+        StateType::N => 4,
+        StateType::U => 5,
+    }
+}
+
+fn move_type_code(t: MoveType) -> u8 {
+    match t {
+        MoveType::I => 0,
+        MoveType::A => 1,
+        MoveType::H => 2,
+        MoveType::U => 3,
+    }
+}
+
+/// `hash/fnv` New32a.
+fn fnv1a32(data: &[u8]) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for &b in data {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_round_trip_is_deterministic() {
+        let mut gs = GameState {
+            frame: 42,
+            rng_seed: 123456,
+            chars: vec![CharState::default(), CharState::default()],
+        };
+        gs.chars[0].state.no = 200;
+        gs.chars[0].pos = [10.0, -20.0];
+        gs.chars[0].life = 1000;
+        let snapshot = gs.clone();
+        let checksum = gs.checksum();
+
+        gs.frame = 43;
+        gs.chars[0].life = 0;
+        gs.chars[0].state.change_state_type(StateType::C);
+        assert_ne!(gs.checksum(), checksum);
+
+        let restored = snapshot;
+        assert_eq!(restored.checksum(), checksum);
+    }
+
+    #[test]
+    fn state_clear_matches_go() {
+        let mut st = StateState::default();
+        st.change_state_type(StateType::C);
+        st.change_move_type(MoveType::A);
+        st.no = 10;
+        st.time = 5;
+        st.clear();
+        assert_eq!(st.state_type, StateType::S);
+        assert_eq!(st.prev_state_type, StateType::C);
+        assert_eq!(st.move_type, MoveType::I);
+        assert_eq!(st.prev_move_type, MoveType::A);
+        assert_eq!(st.physics, StateType::N);
+        assert_eq!((st.no, st.prev_no, st.time), (0, 0, 0));
+    }
+}

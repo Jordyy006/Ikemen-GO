@@ -1,27 +1,67 @@
 # Ikemen GO — Rust port
 
-This workspace is the incremental Rust rewrite of Ikemen GO, based on the
-DirectX 11 branch `replay-v100` (`src/render_d3d11_windows.go`). The Go engine
-stays intact as a reference until the Rust binary replaces it.
+Native Rust rewrite of Ikemen GO, based on the DirectX 11 branch `replay-v100`
+(`src/render_d3d11_windows.go`). The Go engine stays intact as a reference until
+the Rust binary replaces it. CI: `.github/workflows/rust.yml` (Windows only).
 
-Builds and tests run in GitHub Actions (`.github/workflows/rust.yml`).
+**Scale check:** this workspace is a fraction of the job. Go `src/` is ~130,000
+lines, of which ~56,000 for `compiler.go` + `compiler_functions.go` +
+`bytecode.go` + `char.go` + `script.go`. "Ported" below only means there is
+Rust code with unit tests — it does **not** mean parity with the Go engine has
+been proven.
 
-## Porting order
+## Status
 
-| Phase | Go source | Rust crate | Status |
+| Area | Go source | Rust crate | Status |
 |---|---|---|---|
-| 0. Shared primitives | `src/common.go` (`Atoi`, `Atof`, `IsNumeric`, `IsInt`, `NormalizeRect`) | `ikemen-core` | done |
-| 1. Sprites / palettes | `src/image.go` (`SffHeader`, `Sprite`, `readSff`, `loadPalettes`, RLE/LZ5/PNG) | `ikemen-sff` | done (SFF v1 + v2) |
-| 1. Animations | `src/anim.go` (`ReadAnimFrame`, `ReadAnimation`, `ReadAction`, `AnimationTable`) | `ikemen-air` | done |
-| 1. Sounds | `src/sound.go` (`LoadSndFiltered`, `readSound`) | `ikemen-snd` | container reader done |
-| 1. Inspection tool | — | `ikemen-cli` (`ikemen-rs`) | done |
-| 1. Fonts / INI | `src/font.go`, `src/iniutils.go`, `IniSection` | `ikemen-font`, `ikemen-def` | done (FNT v1/v2, INI/DEF) |
-| 1. Deterministic RNG | `src/common.go` (`Random`, `Rand`, `RandI`, ...) | `ikemen-core::rand` | done |
-| 2. CNS/ZSS compiler + VM | `src/compiler.go`, `src/compiler_functions.go`, `src/bytecode.go` | `ikemen-vm` | parser + trigger AST done, bytecode/VM next |
-| 3. Combat loop, collisions, camera | `src/char.go`, `src/stage.go`, `src/camera.go`, `src/rect.go` | `ikemen-game` | planned |
-| 4. GPU renderer, UI | `src/render*.go`, `src/fightscreen.go`, `src/motif.go` | `ikemen-render` (`wgpu` + `winit`) | planned |
-| 4. Audio / video / scripting | `src/audio_sdl.go`, `src/video_ffmpeg.go`, `src/script.go` | `rodio`/`kira`, `ffmpeg-next`, `mlua` | planned |
-| 5. State & rollback netcode | `src/state.go`, `src/state_clone.go`, `src/rollback.go` | flat `#[derive(Clone)]` state + `ggrs` | planned |
+| Numbers, rect, deterministic RNG | `common.go` | `ikemen-core` | ported — unit tests only |
+| SFF v1 / v2 sprites, palettes | `image.go` | `ikemen-sff` | ported — **synthetic fixtures only**, no real SFF v1/v2 in this repo, no Go parity diff yet |
+| AIR animations | `anim.go` | `ikemen-air` | ported — tested on repo `data/common.air` |
+| SND bank | `sound.go` | `ikemen-snd` | ported — synthetic fixture only, no real `.snd` in this repo |
+| INI/DEF sections | `common.go` (`IniSection`) | `ikemen-def` | ported — unit tests only |
+| FNT v1 / v2 fonts | `font.go` | `ikemen-font` | ported — synthetic FNT v1 + repo `font/default-3x5.{def,sff}` |
+| Rollback state skeleton | `state.go`, `char.go` (`StateState`) | `ikemen-state` | skeleton — fields added as the corresponding Go code is ported |
+| CNS parsing + trigger expressions | `compiler.go` | `ikemen-vm` | expression/CNS block parser ported — synthetic CNS fixtures only; bytecode emission and execution **not started** |
+| VM execution + `Char` | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | **planned** — 158 `Run` functions take `*Char` directly: VM and `char.go` are one unit |
+| Renderer (D3D11) | `render_d3d11_windows.go` | `ikemen-render` | **planned** — D3D11 through the `windows` crate to continue this branch's backend; wgpu dropped its DX11 backend so it is not the path here |
+| Audio, input, video, Lua | `audio_sdl.go`, `input.go`, `video_ffmpeg.go`, `script.go` | — | planned (rodio/kira, mlua, ffmpeg-next) |
+| Netplay / rollback | `netplay.go`, `rollback.go` | — | planned (ggrs on top of the flat `Clone` state) |
+
+### Validation gap
+
+- SFF tests build byte layouts by hand from `src/image.go`; they prove the
+  loader runs, not that it matches Go bit for bit.
+- AIR is the only parser exercised against repo data (`data/common.air`) and
+  FNT against the repo's `default-3x5` font.
+- The next validation step is a Go↔Rust differential harness: decode the same
+  inputs with `src/*.go` and the Rust crates and compare pixels/info.
+  No real `.sff` (v1) or `.snd` sample has been found in the repository; they
+  must be added as fixtures when available.
+
+## Order of work (revised)
+
+1. **State model first** (`ikemen-state`): every per-frame simulation value
+   lives in plain `Clone` data (no asset handles, no pointers into caches) so a
+   rollback snapshot is a cheap clone. This is decided before the VM is written.
+2. **VM together with `char.go`** (`ikemen-sim`): bytecode emission and the
+   158 `Run` controllers share `*Char`, so the states/triggers machine and the
+   character state advance in the same crate.
+3. **Game loop, collisions, camera** (`char.go`, `stage.go`, `camera.go`).
+4. **Renderer / audio / input / Lua** on top of the simulation.
+5. **Netplay** (`ggrs`) once the state snapshot is stable.
+
+## Benchmarks
+
+Sprite PNG decode/upload path, measured (Go vs Rust):
+
+| Sprite | Go | Rust |
+|---|---:|---:|
+| 256×256, palette | 0.37 ms | 0.15 ms |
+| 640×480, palette | 1.34 ms | 0.74 ms |
+| 640×480, RGBA | 6.8 ms | 2.3 ms |
+| 1280×720, RGBA | 19.1 ms | 6.5 ms |
+
+(Benchmark harness not committed in this workspace yet — to wire next.)
 
 ## CLI
 
@@ -43,5 +83,8 @@ cargo run -p ikemen-cli -- cns-info <file.cns>
   little-endian byte order (R, G, B, A).
 - `SetRaw` zeroes RGB on fully transparent pixels and does **not** premultiply,
   matching `replay-v100`'s `src/image.go`.
-- AIR `Copy Action`, `Clsn1`/`Clsn2` defaults, `LoopStart`, interpolation markers
+- AIR `Copy Action`, `Clsn1`/`Clsn2` defaults `LoopStart`, interpolation markers
   and timing fields follow `ReadAnimation`/`ReadAction` from `replay-v100`.
+- CNS parsing mirrors `stateCompileCNS` / `parseSection` / `parseTriggerNumber`
+  where implemented: first key wins, `triggerall` sorted before numbered
+  triggers, `persistent` normalization (`<= 0` → `MaxInt32`, `> 128` → `1`).

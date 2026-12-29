@@ -15,6 +15,7 @@ pub enum StateType {
     C,
     A,
     L,
+    N,
     U,
 }
 
