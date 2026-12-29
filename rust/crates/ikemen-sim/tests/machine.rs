@@ -163,6 +163,53 @@ fn compiles_triggers_for_every_controller() {
 }
 
 #[test]
+fn extra_controllers_apply_expected_math() {
+    let cns = "\
+[Statedef 1]
+[State 1, a]
+type = VelSet
+x = 2
+y = 0
+trigger1 = 1
+[State 1, b]
+type = VelAdd
+x = 1
+y = 0.5
+trigger1 = 1
+[State 1, c]
+type = VelMul
+x = 0.5
+y = 2
+trigger1 = 1
+[State 1, d]
+type = PosSet
+x = 10
+y = 20
+trigger1 = 1
+[State 1, e]
+type = VarAdd
+v = 1
+value = 5
+trigger1 = 1
+[State 1, f]
+type = FVarAdd
+v = 0
+value = 1.5
+trigger1 = 1
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[idx].vel, [1.5, 1.0]);
+    assert_eq!(sim.chars[idx].pos, [10.0, 20.0]);
+    assert_eq!(sim.chars[idx].vars[1], 5);
+    assert_eq!(sim.chars[idx].fvars[0], 1.5);
+}
+
+#[test]
 fn compiled_executor_reports_unsupported_controllers() {
     let cns = "[Statedef 1]\n[State 1, x]\ntype = HitDef\ntrigger1 = 1\n";
     let table = compiled(cns);

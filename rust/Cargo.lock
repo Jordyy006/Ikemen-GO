@@ -125,6 +125,7 @@ dependencies = [
 name = "ikemen-state"
 version = "0.1.0"
 dependencies = [
+ "ikemen-core",
  "ikemen-vm",
 ]
 

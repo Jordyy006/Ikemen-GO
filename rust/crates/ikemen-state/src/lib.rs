@@ -122,13 +122,42 @@ impl CharState {
     }
 }
 
+/// Global per-frame state (`SystemStateVars` in `src/system.go`, subset).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SystemState {
+    pub rand_seed: i32,
+    pub match_time: i32,
+    pub cur_round_time: i32,
+    pub persist_round_count: i32,
+    pub cur_play_time: i32,
+    pub pause_time: i32,
+    pub super_time: i32,
+    pub match_no: i32,
+    pub round_no: i32,
+    pub intro: i32,
+    pub win_team: i32,
+    pub draws: i32,
+    pub special_flag: u32,
+}
+
 /// Rollback snapshot of one simulation frame (`GameState` rollback fields).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GameState {
     pub frame: i32,
-    /// Seed of `ikemen_core::Rng` at the start of the frame.
+    /// Seed of `ikemen_core::Rng` at the start of the frame
+    /// (mirrors `SystemStateVars.randseed`).
     pub rng_seed: i32,
+    pub system: SystemState,
     pub chars: Vec<CharState>,
+}
+
+impl GameState {
+    /// Copies the RNG seed into `system.rand_seed`-independent field used by
+    /// `ikemen_core::Rng`: call after `Rng::random()` to keep both views synced.
+    pub fn sync_rng(&mut self, rng: &ikemen_core::Rng) {
+        self.rng_seed = rng.seed();
+        self.system.rand_seed = rng.seed();
+    }
 }
 
 impl GameState {
@@ -138,6 +167,24 @@ impl GameState {
         let mut bytes: Vec<u8> = Vec::new();
         bytes.extend_from_slice(&self.frame.to_le_bytes());
         bytes.extend_from_slice(&self.rng_seed.to_le_bytes());
+        let s = &self.system;
+        for v in [
+            s.rand_seed,
+            s.match_time,
+            s.cur_round_time,
+            s.persist_round_count,
+            s.cur_play_time,
+            s.pause_time,
+            s.super_time,
+            s.match_no,
+            s.round_no,
+            s.intro,
+            s.win_team,
+            s.draws,
+        ] {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        bytes.extend_from_slice(&s.special_flag.to_le_bytes());
         bytes.extend_from_slice(&(self.chars.len() as u32).to_le_bytes());
         for c in &self.chars {
             bytes.push(state_type_code(c.state.state_type));
@@ -223,6 +270,7 @@ mod tests {
             frame: 42,
             rng_seed: 123456,
             chars: vec![CharState::default(), CharState::default()],
+            ..GameState::default()
         };
         gs.chars[0].state.no = 200;
         gs.chars[0].pos = [10.0, -20.0];
@@ -253,5 +301,50 @@ mod tests {
         assert_eq!(st.prev_move_type, MoveType::A);
         assert_eq!(st.physics, StateType::N);
         assert_eq!((st.no, st.prev_no, st.time), (0, 0, 0));
+    }
+
+    fn advance(gs: &mut GameState) {
+        gs.frame += 1;
+        gs.system.cur_round_time += 1;
+        gs.system.rand_seed = gs.system.rand_seed.wrapping_mul(16807).wrapping_add(1);
+        gs.chars[0].state.time += 1;
+        gs.chars[0].pos[0] += 1.0;
+    }
+
+    #[test]
+    fn rollback_buffer_replays_deterministically() {
+        let mut gs = GameState {
+            system: SystemState {
+                rand_seed: 1,
+                ..SystemState::default()
+            },
+            chars: vec![CharState::default()],
+            ..GameState::default()
+        };
+        let mut history: Vec<GameState> = Vec::new();
+        for _ in 0..10 {
+            history.push(gs.clone());
+            advance(&mut gs);
+        }
+        let checkpoint = history[5].clone();
+        for _ in 0..5 {
+            advance(&mut gs);
+        }
+        let mut replay = checkpoint;
+        for _ in 0..5 {
+            advance(&mut replay);
+        }
+        assert_eq!(replay, gs);
+        assert_eq!(replay.checksum(), gs.checksum());
+    }
+
+    #[test]
+    fn rng_seed_syncs_into_snapshot() {
+        let mut rng = ikemen_core::Rng::new(1234);
+        let _ = rng.random();
+        let mut gs = GameState::default();
+        gs.sync_rng(&rng);
+        assert_eq!(gs.rng_seed, rng.seed());
+        assert_eq!(gs.system.rand_seed, rng.seed());
     }
 }

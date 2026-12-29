@@ -9,4 +9,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+ikemen-core = { path = "../ikemen-core" }
 ikemen-vm = { path = "../ikemen-vm" }

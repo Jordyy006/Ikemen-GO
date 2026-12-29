@@ -21,12 +21,16 @@ premier push et la première CI depuis cette règle.
 ## État au moment de l'écriture
 
 - M0 : fait (tests synthétiques pour SFF/SND, données réelles pour AIR/FNT).
-- M1 : squelette en place (champs ajoutés avec le portage de `char.go`).
+- M1 : **fait** — `SystemState` (vars système rollback : randseed, match/round
+  time, pause/super time, round/match no, special flag), `CharState` (vars,
+  fvars, pending_state), `GameState` avec checksum FNV-1a, tampon de rollback
+  (10 frames → retour au checkpoint 5 → rejeu déterministe, même checksum).
 - M2 : **fait** — compilation AST → bytecode (`ikemen-vm::bytecode`), exécuteur
   à pile (`ikemen-sim::vm`), parité AST↔bytecode testée (courts-circuits inclus).
 - M3 : gate « match scripté exécuté » atteint dans `tests/machine.rs`
   (`Sim::tick` : triggers compilés, `ChangeState`, `VarSet`, `VelSet`,
-  `time++` de état, `anim` d'entrée de state). Couverture : **8 contrôleurs sur
-  158** ; le reste de `char.go` (HitDef, physique, anim, collisions) reste à
-  porter avant de créditer tout le poids de M3.
+  `time++` de état, `anim` d'entrée de state). Couverture : **13 contrôleurs sur
+  158** (`+ VarAdd, FVarAdd, VelAdd, VelMul, PosSet`) ; le reste de `char.go`
+  (HitDef, physique, anim, collisions) reste à porter avant de créditer tout le
+  poids de M3.
 - M4–M8 : non commencés.

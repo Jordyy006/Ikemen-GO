@@ -56,11 +56,16 @@ pub struct StateTable {
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 8] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 13] = [
     "changestate",
     "varset",
+    "varadd",
     "fvarset",
+    "fvaradd",
     "velset",
+    "veladd",
+    "velmul",
+    "posset",
     "posadd",
     "lifeadd",
     "poweradd",
@@ -216,10 +221,50 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
             }
             Ok(ExecResult::Executed)
         }
+        "varadd" => {
+            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
+            let value = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            if let Ok(i) = usize::try_from(index) {
+                if let Some(slot) = ch.vars.get_mut(i) {
+                    *slot = slot.wrapping_add(value);
+                }
+            }
+            Ok(ExecResult::Executed)
+        }
+        "fvaradd" => {
+            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
+            let value = param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+            if let Ok(i) = usize::try_from(index) {
+                if let Some(slot) = ch.fvars.get_mut(i) {
+                    *slot += value;
+                }
+            }
+            Ok(ExecResult::Executed)
+        }
         "velset" => {
             let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
             let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
             ch.vel = [x, y];
+            Ok(ExecResult::Executed)
+        }
+        "veladd" => {
+            let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
+            let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
+            ch.vel[0] += x;
+            ch.vel[1] += y;
+            Ok(ExecResult::Executed)
+        }
+        "velmul" => {
+            let x = param_f32(ctrl, "x", ch)?.unwrap_or(1.0);
+            let y = param_f32(ctrl, "y", ch)?.unwrap_or(1.0);
+            ch.vel[0] *= x;
+            ch.vel[1] *= y;
+            Ok(ExecResult::Executed)
+        }
+        "posset" => {
+            let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
+            let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
+            ch.pos = [x, y];
             Ok(ExecResult::Executed)
         }
         "posadd" => {
