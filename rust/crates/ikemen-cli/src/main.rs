@@ -1,0 +1,170 @@
+//! `ikemen-rs` — small inspection tool for the Rust Ikemen port.
+//!
+//! ```text
+//! ikemen-rs sff-info <file.sff>
+//! ikemen-rs sff-export <file.sff> <group> <number> <out.png>
+//! ikemen-rs air-info <file.air>
+//! ikemen-rs snd-info <file.snd>
+//! ```
+
+use std::env;
+use std::fs;
+use std::process::ExitCode;
+
+use ikemen_air::AnimationTable;
+use ikemen_sff::{Sff, SffKind, Sprite};
+use ikemen_snd::Snd;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(String::as_str) else {
+        eprintln!("usage: ikemen-rs <sff-info|sff-export|air-info|snd-info> ...");
+        return ExitCode::from(2);
+    };
+    let result = match cmd {
+        "sff-info" => cmd_sff_info(args.get(1)),
+        "sff-export" => cmd_sff_export(&args),
+        "air-info" => cmd_air_info(args.get(1)),
+        "snd-info" => cmd_snd_info(args.get(1)),
+        other => {
+            eprintln!("unknown command: {other}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))
+}
+
+fn cmd_sff_info(path: Option<&String>) -> Result<(), String> {
+    let path = path.ok_or("usage: ikemen-rs sff-info <file.sff>")?;
+    let data = read_file(path)?;
+    let sff = Sff::open(&data, SffKind::Other).map_err(|e| e.to_string())?;
+    let v = sff.header.version;
+    println!("file: {path}");
+    println!("version: {}.{}.{}.{}", v[0], v[1], v[2], v[3]);
+    println!("sprites: {}", sff.header.number_of_sprites);
+    println!("palettes: {}", sff.header.number_of_palettes);
+    println!("palette list: {}", sff.palettes.len());
+    println!(
+        "first sprite header: {:#x}, first palette header: {:#x}",
+        sff.header.first_sprite_header_offset, sff.header.first_palette_header_offset
+    );
+    for (i, spr) in sff.sprites.iter().enumerate().take(40) {
+        println!(
+            "  [{i}] {},{}, {spr_w}x{spr_h} axis=({ax},{ay}) fmt={fmt} depth={depth} pixels={px} pal={pal}",
+            spr.group,
+            spr.number,
+            spr_w = spr.width,
+            spr_h = spr.height,
+            ax = spr.axis_x,
+            ay = spr.axis_y,
+            fmt = spr.format,
+            depth = spr.coldepth,
+            px = pixel_kind(spr),
+            pal = spr.palette_index,
+        );
+    }
+    if sff.sprites.len() > 40 {
+        println!("  ... {} more", sff.sprites.len() - 40);
+    }
+    Ok(())
+}
+
+fn pixel_kind(spr: &Sprite) -> &'static str {
+    match spr.pixels {
+        ikemen_sff::Pixels::Empty => "empty",
+        ikemen_sff::Pixels::Indexed(_) => "indexed",
+        ikemen_sff::Pixels::Rgba(_) => "rgba",
+    }
+}
+
+fn cmd_sff_export(args: &[String]) -> Result<(), String> {
+    if args.len() < 5 {
+        return Err("usage: ikemen-rs sff-export <file.sff> <group> <number> <out.png>".into());
+    }
+    let data = read_file(&args[1])?;
+    let group: u16 = args[2].parse().map_err(|_| "group must be a u16")?;
+    let number: u16 = args[3].parse().map_err(|_| "number must be a u16")?;
+    let out = &args[4];
+    let sff = Sff::open(&data, SffKind::Other).map_err(|e| e.to_string())?;
+    let spr = sff
+        .sprite(group, number)
+        .ok_or_else(|| format!("sprite {group},{number} not found"))?;
+    let rgba = sff
+        .sprite_rgba(spr)
+        .ok_or_else(|| format!("sprite {group},{number} has no pixels"))?;
+    write_png(out, u32::from(spr.width), u32::from(spr.height), &rgba)?;
+    println!(
+        "exported {group},{number} ({}x{}) -> {out}",
+        spr.width, spr.height
+    );
+    Ok(())
+}
+
+fn write_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    let file = fs::File::create(path).map_err(|e| format!("cannot create {path}: {e}"))?;
+    let writer = std::io::BufWriter::new(file);
+    let mut encoder = png::Encoder::new(writer, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut png_writer = encoder
+        .write_header()
+        .map_err(|e| format!("png header: {e}"))?;
+    png_writer
+        .write_image_data(rgba)
+        .map_err(|e| format!("png data: {e}"))?;
+    Ok(())
+}
+
+fn cmd_air_info(path: Option<&String>) -> Result<(), String> {
+    let path = path.ok_or("usage: ikemen-rs air-info <file.air>")?;
+    let text = fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let (table, warnings) = AnimationTable::from_text(path, &text, true);
+    println!("file: {path}");
+    println!("actions: {}", table.len());
+    for (no, anim) in &table.anims {
+        println!(
+            "  action {no}: {} frames, loopstart {}, total {}, loop {}, preloop {}, copy {}",
+            anim.frames.len(),
+            anim.loopstart,
+            anim.totaltime,
+            anim.looptime,
+            anim.prelooptime,
+            anim.copy_action
+        );
+    }
+    for w in warnings.iter().take(20) {
+        println!("  {w}");
+    }
+    Ok(())
+}
+
+fn cmd_snd_info(path: Option<&String>) -> Result<(), String> {
+    let path = path.ok_or("usage: ikemen-rs snd-info <file.snd>")?;
+    let data = read_file(path)?;
+    let snd = Snd::open(&data).map_err(|e| e.to_string())?;
+    println!("file: {path}");
+    println!("version: {}.{}", snd.version, snd.version2);
+    println!("sounds: {}", snd.sounds.len());
+    for sound in snd.sounds.iter().take(40) {
+        println!(
+            "  {},{}: {} bytes",
+            sound.group,
+            sound.number,
+            sound.data.len()
+        );
+    }
+    if snd.sounds.len() > 40 {
+        println!("  ... {} more", snd.sounds.len() - 40);
+    }
+    Ok(())
+}

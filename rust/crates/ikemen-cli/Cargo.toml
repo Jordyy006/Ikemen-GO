@@ -1,0 +1,19 @@
+[package]
+name = "ikemen-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ikemen-rs"
+path = "src/main.rs"
+
+[dependencies]
+ikemen-air = { path = "../ikemen-air" }
+ikemen-sff = { path = "../ikemen-sff" }
+ikemen-snd = { path = "../ikemen-snd" }
+png.workspace = true
