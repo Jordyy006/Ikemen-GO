@@ -318,6 +318,88 @@ fn winner_is_detected_and_camera_follows_alive_char() {
     assert_eq!(sim.camera.x, sim.chars[ia].pos[0].clamp(-160.0, 160.0));
 }
 
+fn hitfall_cns() -> &'static str {
+    "\
+[Statedef 0]
+type = S
+movetype = I
+physics = S
+anim = 0
+
+[State 0, attack]
+type = ChangeState
+value = 200
+trigger1 = time = 1 && power > 0 && var(5) = 0
+
+[Statedef 200]
+type = A
+movetype = A
+physics = S
+anim = 200
+
+[State 200, hit]
+type = HitDef
+damage = 30, 10
+trigger1 = time = 0
+
+[State 200, once]
+type = VarSet
+v = 5
+value = 1
+trigger1 = time = 0
+
+[State 200, back]
+type = ChangeState
+value = 0
+trigger1 = time = 6
+
+[Statedef 5000]
+type = A
+movetype = H
+physics = N
+anim = 5000
+"
+}
+
+#[test]
+fn knockback_falls_and_lands_back_in_state_zero() {
+    let table = compiled(hitfall_cns());
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let a = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    let _ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].state.no, 5000);
+    assert_eq!(sim.chars[ib].vel, [2.0, -4.0]);
+    assert!(sim.chars[ib].hitstun > 0);
+
+    let mut guard = 0;
+    while sim.chars[ib].state.no != 0 && guard < 80 {
+        sim.tick().unwrap();
+        guard += 1;
+    }
+    assert_eq!(sim.chars[ib].state.no, 0);
+    assert_eq!(sim.chars[ib].pos[1], 0.0);
+    assert_eq!(sim.chars[ib].vel, [0.0, 0.0]);
+    assert_eq!(sim.chars[ib].anim_no, 0);
+    assert!(sim.chars[ib].pos[0] > 20.0, "knockback moved the defender");
+}
+
 #[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\

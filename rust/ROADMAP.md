@@ -37,6 +37,14 @@ premier push et la première CI depuis cette règle.
   (gravité aérienne, sol y = 0, physique N = immobile), collisions Clsn1 vs
   Clsn2 prises dans la frame AIR courante (`frame_at` avec bouclage),
   `HitDef` simplifié (dégâts, un seul hit par activation), réaction de hit
-  état 5000 avec knockback. Testé : `combat_loop_applies_hitdef_damage_and_hitstun`.
-  Reste : stage/caméra, GetHitVar complet, garde, hitpause, rounds, corner push.
+  état 5000 avec knockback, hitstun 12 ticks, hitpause 3 ticks (personnages
+  gelés : pas de contrôleurs ni de physique), `Sim::winner()` (vie ≤ 0),
+  caméra qui suit le centre des personnages vivants, bornée au stage,
+  chute de knockback (gravité pendant `hitstun`, atterrissage à y=0 → retour
+  état 0, anim 0, vitesse nulle).
+  Testé : `combat_loop_applies_hitdef_damage_and_hitstun`,
+  `winner_is_detected_and_camera_follows_alive_char`,
+  `knockback_falls_and_lands_back_in_state_zero`.
+  Reste : GetHitVar complet (fall paramétré, guard), garde, rounds/win poses,
+  corner push, vrai stage multi-couches.
 - M5–M8 : non commencés.

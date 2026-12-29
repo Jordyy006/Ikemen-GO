@@ -502,13 +502,11 @@ impl Sim {
         self.chars[i].apply_pending_state();
         if changed {
             self.chars[i].hitdef = None;
+            self.chars[i].hitstun = 0;
             self.enter_state(i)?;
         } else {
             self.chars[i].state.time += 1;
             self.chars[i].anim_time += 1;
-        }
-        if self.chars[i].hitstun > 0 {
-            self.chars[i].hitstun -= 1;
         }
         Ok(())
     }
@@ -542,6 +540,24 @@ impl Sim {
         for ch in &mut self.chars {
             if ch.hitpause > 0 {
                 continue; // frozen while hitpaused
+            }
+            if ch.hitstun > 0 {
+                // Knockback fall: gravity applies regardless of the state's
+                // physics until the character lands back on the ground.
+                ch.vel[1] += gravity;
+                ch.pos[0] += ch.vel[0];
+                ch.pos[1] += ch.vel[1];
+                if ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
+                    ch.pos[1] = 0.0;
+                    ch.vel = [0.0, 0.0];
+                    ch.hitstun = 0;
+                    ch.state.prev_no = ch.state.no;
+                    ch.state.no = 0;
+                    ch.state.time = 0;
+                    ch.anim_no = 0;
+                    ch.anim_time = 0;
+                }
+                continue;
             }
             match ch.state.physics {
                 StateType::N | StateType::U => {}
