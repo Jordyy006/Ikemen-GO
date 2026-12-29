@@ -1,3 +1,4 @@
+use ikemen_air::AnimationTable;
 use ikemen_sim::eval::eval;
 use ikemen_sim::machine::{CompiledController, ExecResult, Sim, StateTable};
 use ikemen_sim::vm;
@@ -162,10 +163,128 @@ fn compiles_triggers_for_every_controller() {
     }
 }
 
+fn combat_air() -> &'static str {
+    "\
+[Begin Action 0]
+Clsn2Default: 1
+ Clsn2[0] = -10, -40, 10, 0
+0,0, 0,0, 2
+
+[Begin Action 200]
+Clsn2: 1
+ Clsn2[0] = -10, -40, 10, 0
+Clsn1: 1
+ Clsn1[0] = 0, -40, 30, 0
+200,0, 0,0, 5
+
+[Begin Action 5000]
+Clsn2Default: 1
+ Clsn2[0] = -10, -40, 10, 0
+5000,0, 0,0, 2
+"
+}
+
+fn combat_cns() -> &'static str {
+    "\
+[Statedef 0]
+type = S
+movetype = I
+physics = S
+anim = 0
+
+[State 0, attack]
+type = ChangeState
+value = 200
+trigger1 = time = 1 && power > 0 && var(5) = 0
+
+[Statedef 200]
+type = A
+movetype = A
+physics = S
+anim = 200
+
+[State 200, hit]
+type = HitDef
+damage = 30, 10
+trigger1 = time = 0
+
+[State 200, once]
+type = VarSet
+v = 5
+value = 1
+trigger1 = time = 0
+
+[State 200, back]
+type = ChangeState
+value = 0
+trigger1 = time = 6
+
+[Statedef 5000]
+type = A
+movetype = H
+physics = N
+anim = 5000
+
+[State 5000, recover]
+type = ChangeState
+value = 0
+trigger1 = time >= 10
+"
+}
+
+#[test]
+fn combat_loop_applies_hitdef_damage_and_hitstun() {
+    let table = compiled(combat_cns());
+    let (anims, warnings) = AnimationTable::from_text("combat.air", combat_air(), false);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+
+    let a = CharState {
+        life: 100,
+        power: 1, // only this char attacks
+        ..CharState::default()
+    };
+    let ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    // tick 1: time 0 -> 1. tick 2: A enters state 200. tick 3: HitDef + hit.
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ia].state.no, 200);
+    assert_eq!(sim.chars[ia].anim_no, 200);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 70);
+    assert_eq!(sim.chars[ib].state.no, 5000);
+    assert_eq!(sim.chars[ib].anim_no, 5000);
+    assert_eq!(sim.chars[ib].vel, [2.0, -4.0]);
+
+    // The hitdef can only hit once.
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 70);
+
+    // A leaves state 200 at time 6 (tick 9), B recovers at time 10 (tick 14).
+    for _ in 0..6 {
+        sim.tick().unwrap();
+    }
+    assert_eq!(sim.chars[ia].state.no, 0);
+    for _ in 0..5 {
+        sim.tick().unwrap();
+    }
+    assert_eq!(sim.chars[ib].state.no, 0);
+}
+
 #[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
+physics = N
 [State 1, a]
 type = VelSet
 x = 2
@@ -211,7 +330,7 @@ trigger1 = 1
 
 #[test]
 fn compiled_executor_reports_unsupported_controllers() {
-    let cns = "[Statedef 1]\n[State 1, x]\ntype = HitDef\ntrigger1 = 1\n";
+    let cns = "[Statedef 1]\n[State 1, x]\ntype = PlaySnd\ntrigger1 = 1\n";
     let table = compiled(cns);
     let ctrl: &CompiledController = &table.get(1).unwrap().controllers[0];
     let mut ch = CharState::default();

@@ -66,6 +66,15 @@ impl StateState {
     }
 }
 
+/// Running state of an active `HitDef` controller (`HitDef` in `char.go`,
+/// reduced to the fields the combat loop needs so far).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HitDefRun {
+    pub damage: i32,
+    /// A hit already connected: this hitdef activation cannot hit again.
+    pub already_hit: bool,
+}
+
 /// Default number of integer/fvar variables per character.
 pub const DEFAULT_VAR_COUNT: usize = 60;
 pub const DEFAULT_FVAR_COUNT: usize = 40;
@@ -89,6 +98,8 @@ pub struct CharState {
     pub fvars: Vec<f32>,
     /// State requested by `ChangeState`, applied at the end of the tick.
     pub pending_state: Option<i32>,
+    /// Active attack definition, cleared when the character changes state.
+    pub hitdef: Option<HitDefRun>,
 }
 
 impl Default for CharState {
@@ -106,6 +117,7 @@ impl Default for CharState {
             vars: vec![0; DEFAULT_VAR_COUNT],
             fvars: vec![0.0; DEFAULT_FVAR_COUNT],
             pending_state: None,
+            hitdef: None,
         }
     }
 }
@@ -225,6 +237,14 @@ impl GameState {
                 }
                 None => bytes.push(0),
             }
+            match &c.hitdef {
+                Some(h) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&h.damage.to_le_bytes());
+                    bytes.push(u8::from(h.already_hit));
+                }
+                None => bytes.push(0),
+            }
         }
         fnv1a32(&bytes)
     }
@@ -326,10 +346,8 @@ mod tests {
             history.push(gs.clone());
             advance(&mut gs);
         }
+        // `gs` is now at frame 10; roll back to the frame-5 snapshot and replay.
         let checkpoint = history[5].clone();
-        for _ in 0..5 {
-            advance(&mut gs);
-        }
         let mut replay = checkpoint;
         for _ in 0..5 {
             advance(&mut replay);

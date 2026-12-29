@@ -4,13 +4,15 @@
 //! `src/bytecode.go` and `src/char.go` (replay-v100) for the subset of
 //! controllers implemented so far: run the controllers of the current state in
 //! order, stop at the first `ChangeState`, apply the state change at the end
-//! of the tick, otherwise increment the state time.
+//! of the tick, otherwise increment the state time. Then advance physics and
+//! resolve hitboxes (Clsn1 vs Clsn2 from the AIR animation).
 
 use std::collections::HashMap;
 
-use ikemen_state::CharState;
+use ikemen_air::{AnimFrame, Animation, AnimationTable};
+use ikemen_state::{CharState, HitDefRun};
 use ikemen_vm::bytecode::{compile, Op};
-use ikemen_vm::{parse_expression, CnsFile, StateDef};
+use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
 use thiserror::Error;
 
 use crate::eval::{eval, EvalError, Value};
@@ -56,7 +58,7 @@ pub struct StateTable {
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 13] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 14] = [
     "changestate",
     "varset",
     "varadd",
@@ -70,7 +72,22 @@ pub const SUPPORTED_CONTROLLERS: [&str; 13] = [
     "lifeadd",
     "poweradd",
     "ctrlset",
+    "hitdef",
 ];
+
+/// Parameters pre-compiled for each implemented controller. Returns `None`
+/// for controllers that are not implemented.
+fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "changestate" => &["value", "ctrl"],
+        "varset" | "varadd" | "fvarset" | "fvaradd" => &["v", "value"],
+        "velset" | "veladd" | "velmul" => &["x", "y"],
+        "posset" | "posadd" => &["x", "y"],
+        "lifeadd" | "poweradd" | "ctrlset" => &["value"],
+        "hitdef" => &["damage"],
+        _ => return None,
+    })
+}
 
 impl StateTable {
     /// Compiles every controller trigger (and the params of implemented
@@ -89,18 +106,28 @@ impl StateTable {
                     })
                     .collect();
                 let mut params = HashMap::new();
-                if SUPPORTED_CONTROLLERS.contains(&ctrl.name.as_str()) {
-                    for (name, raw) in &ctrl.params.entries {
+                if let Some(wanted) = wanted_params(&ctrl.name) {
+                    for name in wanted {
+                        let Some(raw) = ctrl.params.get(name) else {
+                            continue;
+                        };
                         if raw.is_empty() {
                             continue;
                         }
-                        let expr = parse_expression(raw).map_err(|e| CompileError::Param {
+                        // HitDef damage is a CSV pair ("damage = 20, 5"): the
+                        // first value is used until guard damage is ported.
+                        let source = if *name == "damage" {
+                            raw.split(',').next().unwrap_or("").trim().to_string()
+                        } else {
+                            raw.to_string()
+                        };
+                        let expr = parse_expression(&source).map_err(|e| CompileError::Param {
                             state: entry.def.number,
                             controller: ctrl.name.clone(),
-                            param: name.clone(),
+                            param: (*name).to_string(),
                             message: e.to_string(),
                         })?;
-                        params.insert(name.clone(), compile(&expr));
+                        params.insert((*name).to_string(), compile(&expr));
                     }
                 }
                 controllers.push(CompiledController {
@@ -289,37 +316,115 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
             ch.ctrl = v != 0;
             Ok(ExecResult::Executed)
         }
+        "hitdef" => {
+            let damage = param_i32(ctrl, "damage", ch)?.unwrap_or(0);
+            ch.hitdef = Some(HitDefRun {
+                damage,
+                already_hit: false,
+            });
+            Ok(ExecResult::Executed)
+        }
         _ => Ok(ExecResult::Unsupported),
     }
 }
 
+fn physics_to_state_type(p: Physics) -> StateType {
+    match p {
+        Physics::S => StateType::S,
+        Physics::C => StateType::C,
+        Physics::A => StateType::A,
+        Physics::N => StateType::N,
+        Physics::U => StateType::U,
+    }
+}
+
+/// Returns the animation frame displayed at `time` (`animtime`), honoring the
+/// loop (`loopstart`/`totaltime`/`looptime`) computed by `ikemen-air`.
+pub fn frame_at(anim: &Animation, time: i32) -> Option<&AnimFrame> {
+    if anim.frames.is_empty() {
+        return None;
+    }
+    let mut t = time.max(0);
+    if anim.totaltime != -1 && anim.looptime > 0 && t >= anim.totaltime {
+        t = anim.prelooptime + (t - anim.prelooptime) % anim.looptime;
+    }
+    let mut acc: i32 = 0;
+    for f in &anim.frames {
+        let dur = if f.time < 0 { i32::MAX / 2 } else { f.time };
+        if t < acc.saturating_add(dur) {
+            return Some(f);
+        }
+        acc = acc.saturating_add(dur);
+    }
+    anim.frames.last()
+}
+
+fn world_boxes(boxes: &[[f32; 4]], pos: [f32; 2], facing: f32) -> Vec<[f32; 4]> {
+    boxes
+        .iter()
+        .map(|b| {
+            let (x1, x2) = if facing >= 0.0 {
+                (b[0], b[2])
+            } else {
+                (-b[2], -b[0])
+            };
+            [pos[0] + x1, pos[1] + b[1], pos[0] + x2, pos[1] + b[3]]
+        })
+        .collect()
+}
+
+fn boxes_overlap(a: &[[f32; 4]], b: &[[f32; 4]]) -> bool {
+    a.iter().any(|ra| {
+        b.iter()
+            .any(|rb| ra[0] < rb[2] && rb[0] < ra[2] && ra[1] < rb[3] && rb[1] < ra[3])
+    })
+}
+
 /// Tick-driven simulation over a compiled [`StateTable`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Sim {
     pub table: StateTable,
     pub chars: Vec<CharState>,
+    pub anims: AnimationTable,
+    /// Vertical acceleration for aerial physics (`yaccel`, M.U.G.E.N default 0.44).
+    pub gravity: f32,
     pub frame: i32,
+}
+
+impl Default for Sim {
+    fn default() -> Self {
+        Self {
+            table: StateTable::default(),
+            chars: Vec::new(),
+            anims: AnimationTable::default(),
+            gravity: 0.44,
+            frame: 0,
+        }
+    }
 }
 
 impl Sim {
     pub fn new(table: StateTable) -> Self {
         Self {
             table,
-            chars: Vec::new(),
-            frame: 0,
+            ..Self::default()
         }
     }
 
     pub fn add_char(&mut self, ch: CharState) -> usize {
         self.chars.push(ch);
-        self.chars.len() - 1
+        let idx = self.chars.len() - 1;
+        let _ = self.enter_state(idx);
+        idx
     }
 
-    /// Advances every character by one tick.
+    /// Advances every character by one tick, then physics and hit resolution.
     pub fn tick(&mut self) -> Result<(), EvalError> {
         for i in 0..self.chars.len() {
             self.tick_char(i)?;
         }
+        self.apply_physics();
+        self.resolve_hits();
         self.frame += 1;
         Ok(())
     }
@@ -338,6 +443,7 @@ impl Sim {
         let changed = self.chars[i].pending_state.is_some();
         self.chars[i].apply_pending_state();
         if changed {
+            self.chars[i].hitdef = None;
             self.enter_state(i)?;
         } else {
             self.chars[i].state.time += 1;
@@ -346,15 +452,102 @@ impl Sim {
         Ok(())
     }
 
-    /// Applies the `anim` of the state that was just entered.
+    /// Applies the StateDef of the state that was just entered: state/move
+    /// type, physics and `anim`.
     fn enter_state(&mut self, i: usize) -> Result<(), EvalError> {
         let no = self.chars[i].state.no;
-        let anim_expr = self.table.states.get(&no).and_then(|s| s.def.anim.clone());
-        if let Some(expr) = anim_expr {
+        let Some(def) = self.table.states.get(&no).map(|s| s.def.clone()) else {
+            return Ok(());
+        };
+        if let Some(t) = def.state_type {
+            self.chars[i].state.change_state_type(t);
+        }
+        if let Some(m) = def.move_type {
+            self.chars[i].state.change_move_type(m);
+        }
+        if let Some(p) = def.physics {
+            self.chars[i].state.physics = physics_to_state_type(p);
+        }
+        if let Some(expr) = def.anim.clone() {
             let v = eval(&expr, &self.chars[i])?;
             self.chars[i].anim_no = v.as_i32();
         }
         self.chars[i].anim_time = 0;
         Ok(())
+    }
+
+    fn apply_physics(&mut self) {
+        let gravity = self.gravity;
+        for ch in &mut self.chars {
+            match ch.state.physics {
+                StateType::N | StateType::U => {}
+                StateType::A => {
+                    ch.vel[1] += gravity;
+                    ch.pos[0] += ch.vel[0];
+                    ch.pos[1] += ch.vel[1];
+                    // Ground level is y = 0 in this reduced model.
+                    if ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
+                        ch.pos[1] = 0.0;
+                        ch.vel[1] = 0.0;
+                    }
+                }
+                _ => ch.pos[0] += ch.vel[0],
+            }
+        }
+    }
+
+    fn current_frame(&self, ch: &CharState) -> Option<&AnimFrame> {
+        let anim = self.anims.get(ch.anim_no)?;
+        frame_at(anim, ch.anim_time)
+    }
+
+    /// Clsn1 (attacker) vs Clsn2 (defender) hit test. On a hit the defender
+    /// takes the HitDef damage and enters state 5000 (simplified hit reaction:
+    /// no GetHitVar yet).
+    fn resolve_hits(&mut self) {
+        let n = self.chars.len();
+        for a in 0..n {
+            let Some(hd) = self.chars[a].hitdef.clone() else {
+                continue;
+            };
+            if hd.already_hit {
+                continue;
+            }
+            let atk = match self.current_frame(&self.chars[a]) {
+                Some(frame) => world_boxes(&frame.clsn1, self.chars[a].pos, self.chars[a].facing),
+                None => continue,
+            };
+            if atk.is_empty() {
+                continue;
+            }
+            for d in 0..n {
+                if d == a || self.chars[d].life <= 0 {
+                    continue;
+                }
+                let hurt = match self.current_frame(&self.chars[d]) {
+                    Some(frame) => {
+                        world_boxes(&frame.clsn2, self.chars[d].pos, self.chars[d].facing)
+                    }
+                    None => continue,
+                };
+                if !boxes_overlap(&atk, &hurt) {
+                    continue;
+                }
+                let facing = self.chars[a].facing;
+                if let Some(h) = self.chars[a].hitdef.as_mut() {
+                    h.already_hit = true;
+                }
+                let def = &mut self.chars[d];
+                def.life = def.life.saturating_sub(hd.damage);
+                def.state.prev_no = def.state.no;
+                def.state.no = 5000;
+                def.state.time = 0;
+                def.anim_no = 5000;
+                def.anim_time = 0;
+                def.vel = [facing * 2.0, -4.0];
+                def.hitdef = None;
+                break;
+            }
+        }
     }
 }

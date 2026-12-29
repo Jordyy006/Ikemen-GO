@@ -33,4 +33,10 @@ premier push et la première CI depuis cette règle.
   158** (`+ VarAdd, FVarAdd, VelAdd, VelMul, PosSet`) ; le reste de `char.go`
   (HitDef, physique, anim, collisions) reste à porter avant de créditer tout le
   poids de M3.
-- M4–M8 : non commencés.
+- M4 : **en cours** — boucle de combat réduite dans `Sim::tick` : physique
+  (gravité aérienne, sol y = 0, physique N = immobile), collisions Clsn1 vs
+  Clsn2 prises dans la frame AIR courante (`frame_at` avec bouclage),
+  `HitDef` simplifié (dégâts, un seul hit par activation), réaction de hit
+  état 5000 avec knockback. Testé : `combat_loop_applies_hitdef_damage_and_hitstun`.
+  Reste : stage/caméra, GetHitVar complet, garde, hitpause, rounds, corner push.
+- M5–M8 : non commencés.
