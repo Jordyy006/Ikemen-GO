@@ -128,6 +128,7 @@ name = "ikemen-app"
 version = "0.1.0"
 dependencies = [
  "ikemen-air",
+ "ikemen-content",
  "ikemen-render",
  "ikemen-sff",
  "ikemen-sim",
@@ -149,6 +150,7 @@ name = "ikemen-cli"
 version = "0.1.0"
 dependencies = [
  "ikemen-air",
+ "ikemen-content",
  "ikemen-def",
  "ikemen-font",
  "ikemen-render",
@@ -156,6 +158,20 @@ dependencies = [
  "ikemen-snd",
  "ikemen-vm",
  "png",
+]
+
+[[package]]
+name = "ikemen-content"
+version = "0.1.0"
+dependencies = [
+ "ikemen-air",
+ "ikemen-core",
+ "ikemen-def",
+ "ikemen-input",
+ "ikemen-sff",
+ "ikemen-snd",
+ "ikemen-vm",
+ "thiserror",
 ]
 
 [[package]]

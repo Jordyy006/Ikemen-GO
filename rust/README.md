@@ -20,6 +20,7 @@ been proven.
 | SND bank | `sound.go` | `ikemen-snd` | ported — synthetic fixture only, no real `.snd` in this repo |
 | INI/DEF sections | `common.go` (`IniSection`) | `ikemen-def` | ported — unit tests only |
 | FNT v1 / v2 fonts | `font.go` | `ikemen-font` | ported — synthetic FNT v1 + repo `font/default-3x5.{def,sff}` |
+| Character / stage content | `char.go` loading, `stage.go`, `.def` files | `ikemen-content` | **en cours (réduit)** — char `.def` (`[Files] cmd/cns/sff/anim/sound`), stage `.def` (`[StageInfo]`, `[BGdef]`, `[BG]` layers), tables d'états + anims **par personnage** dans `Sim::add_char_with` ; CLI `char-info` / `stage-info` ; l'app charge `<p1.def> <p2.def> [stage.def]` (plus de démo codée en dur) |
 | Rollback state skeleton | `state.go`, `char.go` (`StateState`) | `ikemen-state` | skeleton — fields added as the corresponding Go code is ported |
 | CNS parsing + trigger expressions | `compiler.go` | `ikemen-vm` | parser porté (fixtures CNS synthétiques) + compilation des triggers en bytecode (pile) |
 | VM + `Char` (début) | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | VM à pile + boucle de tick `Sim` ; **62 contrôleurs sur 158** (`ChangeState`, `VarSet/VarAdd`, `FVarSet/FVarAdd`, `VelSet/VelAdd/VelMul`, `PosSet/PosAdd`, `LifeAdd`, `PowerAdd`, `CtrlSet`, `HitDef`, `ChangeAnim`, `Gravity`, `Turn`, `Null`, `LifeSet`, `PowerSet`, `SelfState`, `ChangeAnim2`, `VarRangeSet`) ; poussée entre joueurs et murs ; boucle de combat réduite testée : physique (gravité aérienne, sol y=0), collisions Clsn1/Clsn2 depuis les frames AIR, HitDef (dégâts, un coup par activation), hitstun état 5000. Reste : stage/caméra, GetHitVar complet, HitDef complet (guard, hitboxes multiples, etc.) |
@@ -48,9 +49,14 @@ mirrored when a character faces left.
 ## Test window (Windows)
 
 ```sh
-cargo run --release -p ikemen-app            # placeholder boxes: arrows, A, R, Esc
-cargo run --release -p ikemen-app -- <file.sff> <file.air> [file.cns]
+cargo run --release -p ikemen-app -- <p1.def> <p2.def> [stage.def]
 ```
+
+Characters and stage are loaded from their `.def` files (`[Files]
+cmd/cns/sff/anim/sound` for the characters, `[StageInfo]`/`[BGdef]` for the
+stage); nothing is hardcoded. Controls: arrows, A (attack), R (reset), Esc.
+`ikemen-rs char-info <file.def>` and `ikemen-rs stage-info <file.def>` print
+what was loaded.
 
 The scene is composed on the CPU canvas and presented through D3D11; there is
 no GPU sprite renderer yet.

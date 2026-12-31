@@ -1,0 +1,299 @@
+//! Character and stage loading from M.U.G.E.N / Ikemen `.def` files.
+//!
+//! Replaces the hardcoded demo: a character comes from its `.def`
+//! (`[Files] cmd/cns/sff/anim/sound`), a stage from its `.def` (`[StageInfo]`
+//! and `[BGdef]` + background layers). Paths are resolved relative to the
+//! `.def` file.
+
+use std::fs;
+use std::path::Path;
+
+use ikemen_air::AnimationTable;
+use ikemen_core::atoi;
+use ikemen_def::IniDocument;
+use ikemen_input::{parse_cmd, CommandDef};
+use ikemen_sff::{Sff, SffKind};
+use ikemen_snd::Snd;
+use ikemen_vm::CnsFile;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ContentError {
+    #[error("io: {0}")]
+    Io(String),
+    #[error("sff: {0}")]
+    Sff(String),
+    #[error("cns: {0}")]
+    Cns(String),
+    #[error("snd: {0}")]
+    Snd(String),
+}
+
+fn read_text(path: &Path) -> Result<String, ContentError> {
+    fs::read_to_string(path).map_err(|e| ContentError::Io(format!("{}: {e}", path.display())))
+}
+
+fn read_bytes(path: &Path) -> Result<Vec<u8>, ContentError> {
+    fs::read(path).map_err(|e| ContentError::Io(format!("{}: {e}", path.display())))
+}
+
+fn unquote(s: &str) -> String {
+    s.trim().trim_matches('"').to_string()
+}
+
+fn list(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(unquote)
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+fn first(s: &str) -> Option<String> {
+    list(s).into_iter().next()
+}
+
+/// `[Files]` part of a character `.def`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CharDef {
+    pub name: String,
+    pub display_name: String,
+    pub author: String,
+    pub cmd: Vec<String>,
+    pub cns: Vec<String>,
+    pub sff: Option<String>,
+    pub air: Vec<String>,
+    pub snd: Option<String>,
+}
+
+impl CharDef {
+    pub fn parse(text: &str) -> Self {
+        let doc = IniDocument::parse(text);
+        let mut def = CharDef::default();
+        if let Some(info) = doc.section("info") {
+            def.name = unquote(info.get("name").unwrap_or(""));
+            def.display_name = unquote(info.get("displayname").unwrap_or(""));
+            def.author = unquote(info.get("author").unwrap_or(""));
+        }
+        if let Some(files) = doc.section("files") {
+            def.cmd = list(files.get("cmd").unwrap_or(""));
+            def.cns = list(files.get("cns").unwrap_or(""));
+            def.sff = first(files.get("sff").unwrap_or(""));
+            def.air = list(files.get("anim").unwrap_or(""));
+            def.snd = first(files.get("sound").unwrap_or(""));
+        }
+        def
+    }
+}
+
+/// Loaded character content.
+pub struct LoadedChar {
+    pub def: CharDef,
+    pub sff: Option<Sff>,
+    pub anims: AnimationTable,
+    pub cns: CnsFile,
+    pub snd: Option<Snd>,
+    pub commands: Vec<CommandDef>,
+}
+
+impl LoadedChar {
+    /// Loads a character from its `.def` path (all files relative to it).
+    pub fn load(def_path: &Path) -> Result<Self, ContentError> {
+        let text = read_text(def_path)?;
+        Self::load_from_text(&text, def_path.parent().unwrap_or_else(|| Path::new(".")))
+    }
+
+    /// Loads a character from `.def` text; `dir` is the directory the files
+    /// are resolved against.
+    pub fn load_from_text(text: &str, dir: &Path) -> Result<Self, ContentError> {
+        let def = CharDef::parse(text);
+        let resolve = |name: &str| dir.join(name);
+
+        let mut cns_text = String::new();
+        for file in &def.cns {
+            let path = resolve(file);
+            let content = read_text(&path)?;
+            cns_text.push_str(&content);
+            cns_text.push('\n');
+        }
+        let cns = CnsFile::parse(&cns_text)
+            .map_err(|e| ContentError::Cns(format!("{}: {e:?}", def.cns.join(", "))))?;
+
+        let mut air_text = String::new();
+        for file in &def.air {
+            air_text.push_str(&read_text(&resolve(file))?);
+            air_text.push('\n');
+        }
+        let (anims, _warnings) = AnimationTable::from_text("air", &air_text, false);
+
+        let sff = match &def.sff {
+            Some(name) => Some(
+                Sff::open(&read_bytes(&resolve(name))?, SffKind::Char)
+                    .map_err(|e| ContentError::Sff(e.to_string()))?,
+            ),
+            None => None,
+        };
+
+        let snd = match &def.snd {
+            Some(name) => Some(
+                Snd::open(&read_bytes(&resolve(name))?)
+                    .map_err(|e| ContentError::Snd(e.to_string()))?,
+            ),
+            None => None,
+        };
+
+        let mut commands = Vec::new();
+        for file in &def.cmd {
+            commands.extend(parse_cmd(&read_text(&resolve(file))?));
+        }
+
+        Ok(Self {
+            def,
+            sff,
+            anims,
+            cns,
+            snd,
+            commands,
+        })
+    }
+}
+
+/// One background layer of a stage (`[BG ...]` section).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BgLayer {
+    pub name: String,
+    pub sprite: Option<(u16, u16)>,
+    pub start: [i32; 2],
+    pub delta: [f32; 2],
+    pub tile: bool,
+    pub layer_no: i32,
+}
+
+/// Loaded stage content.
+#[derive(Default)]
+pub struct Stage {
+    pub name: String,
+    pub author: String,
+    pub sff: Option<Sff>,
+    pub layers: Vec<BgLayer>,
+}
+
+impl Stage {
+    /// Loads a stage from its `.def` path.
+    pub fn load(def_path: &Path) -> Result<Self, ContentError> {
+        let text = read_text(def_path)?;
+        let dir = def_path.parent().unwrap_or_else(|| Path::new("."));
+        let doc = IniDocument::parse(&text);
+        let info = doc.section("stageinfo");
+        let bgdef = doc.section("bgdef");
+        let name = unquote(info.and_then(|s| s.get("name")).unwrap_or(""));
+        let author = unquote(info.and_then(|s| s.get("author")).unwrap_or(""));
+        let spr_name = bgdef
+            .and_then(|s| s.get("spr"))
+            .or_else(|| info.and_then(|s| s.get("spr")))
+            .map(unquote)
+            .filter(|s| !s.is_empty());
+        let bg_name = bgdef
+            .and_then(|s| s.get("bg"))
+            .or_else(|| info.and_then(|s| s.get("bg")))
+            .map(unquote)
+            .filter(|s| !s.is_empty());
+
+        let sff = match spr_name {
+            Some(name) => Some(
+                Sff::open(&read_bytes(&dir.join(name))?, SffKind::Stage)
+                    .map_err(|e| ContentError::Sff(e.to_string()))?,
+            ),
+            None => None,
+        };
+
+        let layers_text = match bg_name {
+            Some(name) => read_text(&dir.join(name))?,
+            None => text,
+        };
+        let layers_doc = IniDocument::parse(&layers_text);
+        let mut layers = Vec::new();
+        for block in &layers_doc.blocks {
+            if !block.name.starts_with("bg ") {
+                continue;
+            }
+            let s = &block.section;
+            let nums = |key: &str| -> Vec<String> { list(s.get(key).unwrap_or("")) };
+            let sprite = {
+                let parts = nums("spriteno");
+                if parts.len() >= 2 {
+                    Some((atoi(&parts[0]) as u16, atoi(&parts[1]) as u16))
+                } else if parts.len() == 1 {
+                    Some((atoi(&parts[0]) as u16, 0))
+                } else {
+                    None
+                }
+            };
+            let start = {
+                let parts = nums("start");
+                let x = parts.first().map(|v| atoi(v)).unwrap_or(0);
+                let y = parts.get(1).map(|v| atoi(v)).unwrap_or(0);
+                [x, y]
+            };
+            let delta = {
+                let parts = nums("delta");
+                let x = parts
+                    .first()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(1.0);
+                let y = parts
+                    .get(1)
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(1.0);
+                [x, y]
+            };
+            layers.push(BgLayer {
+                name: block.subname.clone(),
+                sprite,
+                start,
+                delta,
+                tile: atoi(s.get("tile").unwrap_or("0")) != 0,
+                layer_no: atoi(s.get("layerno").unwrap_or("0")),
+            });
+        }
+
+        Ok(Self {
+            name,
+            author,
+            sff,
+            layers,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_char_def_files() {
+        let def = CharDef::parse(
+            "[Info]\nname = \"Kung Fu Man\"\ndisplayname = \"KFM\"\nauthor = \"Elecbyte\"\n\
+             [Files]\ncmd = kfm.cmd\ncns = common1.cns, kfm.cns\nsff = kfm.sff\nanim = kfm.air\nsound = kfm.snd\n",
+        );
+        assert_eq!(def.name, "Kung Fu Man");
+        assert_eq!(def.display_name, "KFM");
+        assert_eq!(def.author, "Elecbyte");
+        assert_eq!(def.cmd, vec!["kfm.cmd"]);
+        assert_eq!(def.cns, vec!["common1.cns", "kfm.cns"]);
+        assert_eq!(def.sff.as_deref(), Some("kfm.sff"));
+        assert_eq!(def.air, vec!["kfm.air"]);
+        assert_eq!(def.snd.as_deref(), Some("kfm.snd"));
+    }
+
+    #[test]
+    fn parses_bg_layer_fields() {
+        let doc = IniDocument::parse(
+            "[BG 0]\ntype = normal\nspriteno = 4, 2\nstart = -10, 20\ndelta = 0.5, 1\ntile = 1, 0\nlayerno = 0\n",
+        );
+        let block = &doc.blocks[0];
+        assert!(block.name.starts_with("bg "));
+        let s = &block.section;
+        assert_eq!(s.get("spriteno"), Some("4, 2"));
+        assert_eq!(s.get("delta"), Some("0.5, 1"));
+    }
+}

@@ -1,23 +1,20 @@
-use ikemen_air::AnimationTable;
+//! Test window scene: characters and stage are loaded from `.def` files,
+//! nothing is hardcoded anymore.
+//!
+//! Usage: `ikemen-app <p1.def> <p2.def> [stage.def]`
+
+use std::path::Path;
+
+use ikemen_content::{LoadedChar, Stage};
 use ikemen_render::Canvas;
-use ikemen_sff::{Sff, SffKind};
+use ikemen_sff::Sff;
 use ikemen_sim::machine::{Sim, StateTable};
 use ikemen_state::CharState;
-use ikemen_vm::CnsFile;
 
 pub const WIDTH: u32 = 320;
 pub const HEIGHT: u32 = 240;
 const GROUND: i32 = 200;
 const LIFE: i32 = 1000;
-
-const DEMO_CNS: &str = "[Statedef 0]\ntype = S\nphysics = S\nanim = 0\n\n\
-[Statedef 200]\ntype = S\nmovetype = A\nphysics = N\nanim = 200\n\n\
-[State 200, hit]\ntype = HitDef\ndamage = 80\ntrigger1 = time = 3\n\n\
-[State 200, end]\ntype = ChangeState\nvalue = 0\nctrl = 1\ntrigger1 = time = 20\n";
-
-const DEMO_AIR: &str = "[Begin Action 0]\nClsn2: 1\n Clsn2[0] = -16,-60,16,0\n0,0, 0,0, -1\n\n\
-[Begin Action 200]\nClsn2: 1\n Clsn2[0] = -16,-60,16,0\nClsn1: 1\n Clsn1[0] = 10,-50,48,-35\n0,0, 0,0, -1\n\n\
-[Begin Action 5000]\nClsn2: 1\n Clsn2[0] = -16,-60,16,0\n0,0, 0,0, -1\n";
 
 #[derive(Default, Clone, Copy)]
 pub struct Input {
@@ -29,42 +26,44 @@ pub struct Input {
 
 pub struct Game {
     sim: Sim,
-    sff: Option<Sff>,
+    sffs: Vec<Option<Sff>>,
+    stage: Option<Stage>,
     pub canvas: Canvas,
 }
 
 impl Game {
-    /// Optional arguments: `<file.sff> <file.air> [file.cns]`.
+    /// Arguments: `<p1.def> <p2.def> [stage.def]`.
     pub fn new(args: &[String]) -> Result<Self, String> {
-        let read = |p: &String| std::fs::read(p).map_err(|e| format!("cannot read {p}: {e}"));
-        let text = |p: &String| read(p).map(|b| String::from_utf8_lossy(&b).into_owned());
-        let sff = match args.first() {
-            Some(p) => Some(Sff::open(&read(p)?, SffKind::Other).map_err(|e| e.to_string())?),
+        if args.len() < 2 {
+            return Err("usage: ikemen-app <p1.def> <p2.def> [stage.def]".into());
+        }
+        let p1 = LoadedChar::load(Path::new(&args[0])).map_err(|e| e.to_string())?;
+        let p2 = LoadedChar::load(Path::new(&args[1])).map_err(|e| e.to_string())?;
+        let stage = match args.get(2) {
+            Some(p) => Some(Stage::load(Path::new(p)).map_err(|e| e.to_string())?),
             None => None,
         };
-        let air = match args.get(1) {
-            Some(p) => text(p)?,
-            None => DEMO_AIR.to_string(),
-        };
-        let cns = match args.get(2) {
-            Some(p) => text(p)?,
-            None => DEMO_CNS.to_string(),
-        };
-        let cns = CnsFile::parse(&cns).map_err(|e| format!("cns: {e:?}"))?;
-        let table = StateTable::from_cns(&cns).map_err(|e| format!("cns: {e:?}"))?;
-        let mut sim = Sim::new(table);
-        sim.anims = AnimationTable::from_text("air", &air, false).0;
-        for x in [-70.0, 70.0] {
-            let ch = CharState {
+
+        let mut sim = Sim::new(StateTable::default());
+        let mut sffs = Vec::new();
+        for (i, loaded) in [p1, p2].into_iter().enumerate() {
+            let table = StateTable::from_cns(&loaded.cns).map_err(|e| format!("cns: {e:?}"))?;
+            let x = if i == 0 { -70.0 } else { 70.0 };
+            let mut ch = CharState {
                 life: LIFE,
                 pos: [x, 0.0],
                 ..CharState::default()
             };
-            sim.add_char(ch);
+            if i == 1 {
+                ch.facing = -1.0;
+            }
+            sim.add_char_with(ch, table, loaded.anims);
+            sffs.push(loaded.sff);
         }
         Ok(Self {
             sim,
-            sff,
+            sffs,
+            stage,
             canvas: Canvas::new(WIDTH, HEIGHT),
         })
     }
@@ -80,9 +79,8 @@ impl Game {
             }
         }
         if let Some(p1) = self.sim.chars.first_mut() {
-            // Temporary direct control until the command system is ported.
+            // Temporary direct control until the command system is wired.
             if p1.ctrl && p1.state.no == 0 && p1.hitstun == 0 && !self.sim.round_over {
-                // Velocity is relative to the facing direction.
                 let walk = i8::from(input.right) - i8::from(input.left);
                 p1.vel[0] = 2.0 * f32::from(walk) * p1.facing;
                 if input.attack {
@@ -103,6 +101,27 @@ impl Game {
     pub fn draw(&mut self) {
         let c = &mut self.canvas;
         c.clear([24, 28, 40, 255]);
+
+        // Stage background layers (layer_no == 0) behind the characters.
+        if let Some(stage) = &self.stage {
+            if let Some(sff) = &stage.sff {
+                let cam = self.sim.camera.x;
+                for layer in &stage.layers {
+                    if layer.layer_no != 0 {
+                        continue;
+                    }
+                    if let Some((g, n)) = layer.sprite {
+                        if let Some(sprite) = sff.sprite(g, n) {
+                            let x =
+                                WIDTH as i32 / 2 + layer.start[0] - (cam * layer.delta[0]) as i32;
+                            let y = GROUND + layer.start[1];
+                            c.draw_sprite(sff, sprite, x, y, false);
+                        }
+                    }
+                }
+            }
+        }
+
         rect(
             c,
             0,
@@ -111,19 +130,16 @@ impl Game {
             HEIGHT as i32 - GROUND,
             [60, 50, 40, 255],
         );
+
         for (i, ch) in self.sim.chars.iter().enumerate() {
             let x = WIDTH as i32 / 2 + (ch.pos[0] - self.sim.camera.x) as i32;
             let y = GROUND + ch.pos[1] as i32;
-            let drawn = self.sff.as_ref().is_some_and(|sff| {
-                c.draw_anim_frame(
-                    sff,
-                    &self.sim.anims,
-                    ch.anim_no,
-                    ch.anim_time,
-                    x,
-                    y,
-                    ch.facing < 0.0,
-                )
+            let anims = self.sim.char_anims[i]
+                .as_ref()
+                .unwrap_or(&self.sim.anims)
+                .clone();
+            let drawn = self.sffs[i].as_ref().is_some_and(|sff| {
+                c.draw_anim_frame(sff, &anims, ch.anim_no, ch.anim_time, x, y, ch.facing < 0.0)
             });
             if !drawn {
                 let body = if ch.hitstun > 0 {
@@ -159,10 +175,76 @@ fn rect(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const TEST_CNS: &str = "\
+[Statedef 0]
+type = S
+physics = S
+anim = 0
+
+[Statedef 200]
+type = S
+movetype = A
+physics = N
+anim = 200
+
+[State 200, hit]
+type = HitDef
+damage = 80
+trigger1 = time = 3
+
+[State 200, end]
+type = ChangeState
+value = 0
+ctrl = 1
+trigger1 = time = 20
+";
+
+    const TEST_AIR: &str = "\
+[Begin Action 0]
+Clsn2: 1
+ Clsn2[0] = -16,-60,16,0
+0,0, 0,0, -1
+
+[Begin Action 200]
+Clsn2: 1
+ Clsn2[0] = -16,-60,16,0
+Clsn1: 1
+ Clsn1[0] = 10,-50,48,-35
+0,0, 0,0, -1
+
+[Begin Action 5000]
+Clsn2: 1
+ Clsn2[0] = -16,-60,16,0
+0,0, 0,0, -1
+";
+
+    fn write_char(dir: &Path, name: &str) -> String {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(format!("{name}.cns")), TEST_CNS).unwrap();
+        fs::write(dir.join(format!("{name}.air")), TEST_AIR).unwrap();
+        let def =
+            format!("[Info]\nname = \"{name}\"\n[Files]\ncns = {name}.cns\nanim = {name}.air\n");
+        let def_path = dir.join(format!("{name}.def"));
+        fs::write(&def_path, def).unwrap();
+        def_path.to_string_lossy().into_owned()
+    }
 
     #[test]
-    fn walking_up_and_attacking_damages_the_opponent() {
-        let mut game = Game::new(&[]).unwrap();
+    fn characters_are_loaded_from_def_files() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-app-test-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let p1 = write_char(&dir, "p1");
+        let p2 = write_char(&dir, "p2");
+        let mut game = Game::new(&[p1, p2]).unwrap();
+        assert_eq!(game.sim.chars.len(), 2);
+
         let walk = Input {
             right: true,
             ..Input::default()
@@ -180,8 +262,11 @@ mod tests {
         }
         assert_eq!(game.sim.chars[1].life, LIFE - 80);
         game.draw();
-        if let Ok(path) = std::env::var("IKEMEN_SHOT") {
-            game.canvas.save_png(&path).unwrap();
-        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_to_start_without_character_defs() {
+        assert!(Game::new(&[]).is_err());
     }
 }

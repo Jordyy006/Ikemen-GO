@@ -727,8 +727,14 @@ impl Default for Camera {
 #[derive(Debug, Clone)]
 pub struct Sim {
     pub table: StateTable,
+    /// Per-character state tables (used when a character comes from its own
+    /// `.cns`); `None` falls back to `table`.
+    pub char_tables: Vec<Option<StateTable>>,
     pub chars: Vec<CharState>,
     pub anims: AnimationTable,
+    /// Per-character animation tables (each character has its own `.air`);
+    /// `None` falls back to `anims`.
+    pub char_anims: Vec<Option<AnimationTable>>,
     /// Vertical acceleration for aerial physics (`yaccel`, M.U.G.E.N default 0.44).
     pub gravity: f32,
     pub frame: i32,
@@ -752,8 +758,10 @@ impl Default for Sim {
     fn default() -> Self {
         Self {
             table: StateTable::default(),
+            char_tables: Vec::new(),
             chars: Vec::new(),
             anims: AnimationTable::default(),
+            char_anims: Vec::new(),
             gravity: 0.44,
             frame: 0,
             camera: Camera::default(),
@@ -777,10 +785,43 @@ impl Sim {
 
     pub fn add_char(&mut self, ch: CharState) -> usize {
         self.chars.push(ch);
+        self.char_tables.push(None);
+        self.char_anims.push(None);
         let idx = self.chars.len() - 1;
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
         idx
+    }
+
+    /// Adds a character with its own state table and animation table (loaded
+    /// from its `.def`: CNS compiled to bytecode + AIR animations).
+    pub fn add_char_with(
+        &mut self,
+        ch: CharState,
+        table: StateTable,
+        anims: AnimationTable,
+    ) -> usize {
+        self.chars.push(ch);
+        self.char_tables.push(Some(table));
+        self.char_anims.push(Some(anims));
+        let idx = self.chars.len() - 1;
+        self.round_wins.push(0);
+        let _ = self.enter_state(idx);
+        idx
+    }
+
+    fn state_table_for(&self, i: usize) -> &StateTable {
+        match self.char_tables.get(i).and_then(|t| t.as_ref()) {
+            Some(t) => t,
+            None => &self.table,
+        }
+    }
+
+    fn anims_for(&self, i: usize) -> &AnimationTable {
+        match self.char_anims.get(i).and_then(|t| t.as_ref()) {
+            Some(t) => t,
+            None => &self.anims,
+        }
     }
 
     /// Starts a new round: round timer reset, KO flags cleared, both sides
@@ -923,12 +964,14 @@ impl Sim {
 
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
         let state_no = self.chars[i].state.no;
-        if let Some(state) = self.table.states.get(&state_no) {
+        let state = self.state_table_for(i).states.get(&state_no).cloned();
+        if let Some(state) = state {
             if self.chars[i].state.ps.len() < state.controllers.len() {
                 self.chars[i].state.ps.resize(state.controllers.len(), 0);
             }
             for (n, ctrl) in state.controllers.iter().enumerate() {
                 // `persistent`, as in `StateBlock.Run`: counted before triggers.
+                let remaining = anim_remaining(self.anims_for(i), &self.chars[i]);
                 {
                     let ch = &mut self.chars[i];
                     if ch.state.ps[n] != i32::MAX {
@@ -937,7 +980,7 @@ impl Sim {
                     if ch.state.ps[n] > 0 {
                         continue;
                     }
-                    ch.anim_remaining = anim_remaining(&self.anims, ch);
+                    ch.anim_remaining = remaining;
                 }
                 if !check_triggers(ctrl, &self.chars[i], &mut self.warnings) {
                     continue;
@@ -978,7 +1021,12 @@ impl Sim {
     /// type, physics and `anim`.
     fn enter_state(&mut self, i: usize) -> Result<(), EvalError> {
         let no = self.chars[i].state.no;
-        let Some(def) = self.table.states.get(&no).map(|s| s.def.clone()) else {
+        let Some(def) = self
+            .state_table_for(i)
+            .states
+            .get(&no)
+            .map(|s| s.def.clone())
+        else {
             return Ok(());
         };
         if let Some(t) = def.state_type {
@@ -1081,8 +1129,9 @@ impl Sim {
         }
     }
 
-    fn current_frame(&self, ch: &CharState) -> Option<&AnimFrame> {
-        let anim = self.anims.get(ch.anim_no)?;
+    fn current_frame(&self, i: usize) -> Option<&AnimFrame> {
+        let ch = self.chars.get(i)?;
+        let anim = self.anims_for(i).get(ch.anim_no)?;
         frame_at(anim, ch.anim_time)
     }
 
@@ -1098,7 +1147,7 @@ impl Sim {
             if hd.already_hit {
                 continue;
             }
-            let atk = match self.current_frame(&self.chars[a]) {
+            let atk = match self.current_frame(a) {
                 Some(frame) => world_boxes(&frame.clsn1, self.chars[a].pos, self.chars[a].facing),
                 None => continue,
             };
@@ -1109,7 +1158,7 @@ impl Sim {
                 if d == a || self.chars[d].life <= 0 {
                     continue;
                 }
-                let hurt = match self.current_frame(&self.chars[d]) {
+                let hurt = match self.current_frame(d) {
                     Some(frame) => {
                         world_boxes(&frame.clsn2, self.chars[d].pos, self.chars[d].facing)
                     }

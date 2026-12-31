@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ikemen_air::AnimationTable;
+use ikemen_content::{LoadedChar, Stage};
 use ikemen_def::IniDocument;
 use ikemen_font::Fnt;
 use ikemen_render::Canvas;
@@ -40,6 +41,8 @@ fn main() -> ExitCode {
         "font-info" => cmd_font_info(&args),
         "cns-info" => cmd_cns_info(args.get(1)),
         "render" => cmd_render(&args),
+        "char-info" => cmd_char_info(args.get(1)),
+        "stage-info" => cmd_stage_info(args.get(1)),
         other => {
             eprintln!("unknown command: {other}");
             return ExitCode::from(2);
@@ -179,6 +182,50 @@ fn cmd_snd_info(path: Option<&String>) -> Result<(), String> {
     }
     if snd.sounds.len() > 40 {
         println!("  ... {} more", snd.sounds.len() - 40);
+    }
+    Ok(())
+}
+
+fn cmd_char_info(path: Option<&String>) -> Result<(), String> {
+    let path = path.ok_or("usage: ikemen-rs char-info <file.def>")?;
+    let loaded = LoadedChar::load(Path::new(path)).map_err(|e| e.to_string())?;
+    println!("file: {path}");
+    println!(
+        "name: {} ({}) by {}",
+        loaded.def.name, loaded.def.display_name, loaded.def.author
+    );
+    println!("statedefs: {}", loaded.cns.states.len());
+    println!("controllers: {}", loaded.cns.controller_count());
+    println!("animations: {}", loaded.anims.len());
+    if let Some(sff) = &loaded.sff {
+        let v = sff.header.version;
+        println!(
+            "sprites: {} (SFF {}.{}.{}.{})",
+            sff.header.number_of_sprites, v[0], v[1], v[2], v[3]
+        );
+    }
+    println!(
+        "sounds: {}",
+        loaded.snd.as_ref().map_or(0, |s| s.sounds.len())
+    );
+    println!("commands: {}", loaded.commands.len());
+    Ok(())
+}
+
+fn cmd_stage_info(path: Option<&String>) -> Result<(), String> {
+    let path = path.ok_or("usage: ikemen-rs stage-info <file.def>")?;
+    let stage = Stage::load(Path::new(path)).map_err(|e| e.to_string())?;
+    println!("file: {path}");
+    println!("name: {} by {}", stage.name, stage.author);
+    println!("layers: {}", stage.layers.len());
+    if let Some(sff) = &stage.sff {
+        println!("sprites: {}", sff.header.number_of_sprites);
+    }
+    for layer in stage.layers.iter().take(20) {
+        println!(
+            "  [{}] sprite={:?} start={:?} delta={:?} tile={}",
+            layer.name, layer.sprite, layer.start, layer.delta, layer.tile
+        );
     }
     Ok(())
 }
