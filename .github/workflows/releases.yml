@@ -124,8 +124,8 @@ jobs:
             artifact_version="$input_tag"
             release_kind="tagged"
             if [[ "$input_tag" == *-rc.* ]]; then
-              prerelease="false"
-              make_latest="true"
+              prerelease="true"
+              make_latest="false"
             else
               prerelease="false"
               # Both operands are stable tags here (the -rc. case returns above),
@@ -591,7 +591,7 @@ jobs:
         if: ${{ needs.tag.outputs.releaseKind == 'nightly' || needs.tag.outputs.releaseKind == 'ci-test' }}
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.IKEMEN_TOKEN }}
+          GH_TOKEN: ${{ secrets.IKEMEN_TOKEN || github.token }}
         run: |
           set -euo pipefail
 
@@ -612,7 +612,7 @@ jobs:
           EOF
 
       - name: Prepare RC release notes
-        if: ${{ needs.tag.outputs.releaseKind == 'tagged' && needs.tag.outputs.prerelease == 'false' && contains(needs.tag.outputs.releaseTag, '-rc.') }}
+        if: ${{ needs.tag.outputs.releaseKind == 'tagged' && contains(needs.tag.outputs.releaseTag, '-rc.') }}
         shell: bash
         run: |
           cat > rc-prefix.md <<'EOF'
@@ -635,7 +635,7 @@ jobs:
         if: ${{ needs.tag.outputs.releaseKind == 'tagged' }}
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.IKEMEN_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.IKEMEN_TOKEN || github.token }}
         working-directory: notes-source
         run: |
           set -euo pipefail
@@ -654,7 +654,7 @@ jobs:
       - name: Publish release
         uses: ncipollo/release-action@v1.21.0
         with:
-          token: ${{ secrets.IKEMEN_TOKEN }}
+          token: ${{ secrets.IKEMEN_TOKEN || github.token }}
 
           artifactErrorsFailBuild: true
           artifacts: "release-assets/*"

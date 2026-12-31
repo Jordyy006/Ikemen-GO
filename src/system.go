@@ -180,7 +180,7 @@ var sys = System{
 	stageLocalcoords: make(map[string][2]int32),
 	commandLine:      make(chan string),
 	mainThreadTask:   make(chan func(), 1024),
-	taskTokens:       make(chan struct{}, 128),
+	workerTasks:      make(chan func(), 128),
 	workpal:          make([]uint32, 256),
 	saveState:        NewGameState(),
 	statePool:        NewGameStatePool(),
@@ -294,7 +294,7 @@ type System struct {
 	clsnDisplay         bool
 	lifebarHide         bool
 	mainThreadTask      chan func()
-	taskTokens          chan struct{} // bounds worker-queued pixel uploads
+	workerTasks         chan func() // bounds worker-queued pixel uploads
 	mainGoroutineID     uint64
 	memStatsEnabled     bool
 	workpal             []uint32
@@ -436,7 +436,7 @@ func (s *System) init(w, h int32) *lua.LState {
 			if n > 1024 {
 				n = 1024
 			}
-			s.taskTokens = make(chan struct{}, n)
+			s.workerTasks = make(chan func(), n)
 		}
 	}
 
@@ -472,10 +472,10 @@ func (s *System) init(w, h int32) *lua.LState {
 				var m runtime.MemStats
 				runtime.ReadMemStats(&m)
 				LogMessage("[memstats] HeapAlloc=%.1fMB HeapSys=%.1fMB HeapInuse=%.1fMB Stack=%.1fMB "+
-					"tasks=%d tokens=%d goroutines=%d preloadWorkers=%s",
+					"tasks=%d workerTasks=%d goroutines=%d preloadWorkers=%s",
 					float64(m.HeapAlloc)/(1024*1024), float64(m.HeapSys)/(1024*1024),
 					float64(m.HeapInuse)/(1024*1024), float64(m.StackInuse)/(1024*1024),
-					len(s.mainThreadTask), len(s.taskTokens), runtime.NumGoroutine(),
+					len(s.mainThreadTask), len(s.workerTasks), runtime.NumGoroutine(),
 					os.Getenv("IKEMEN_PRELOAD_WORKERS"))
 				if len(s.mainThreadTask) >= cap(s.mainThreadTask) {
 					stuck++
@@ -950,29 +950,38 @@ func currentGoroutineID() uint64 {
 }
 
 // queuePixelTask enqueues a closure that owns decoded pixel data.
-// Workers wait for a token so at most cap(taskTokens) uploads are in flight;
-// the main thread sends directly and drains on its next runMainThreadTask().
+// Workers go through workerTasks, whose capacity bounds the number of
+// in-flight uploads: a worker blocks when the main thread has not drained
+// yet. The main thread sends directly to mainThreadTask.
 func (s *System) queuePixelTask(f func()) {
 	if currentGoroutineID() == s.mainGoroutineID {
 		s.mainThreadTask <- f
 		return
 	}
-	s.taskTokens <- struct{}{}
-	s.mainThreadTask <- f
+	s.workerTasks <- f
 }
 
-func (s *System) runMainThreadTask() {
-	for {
+// drainPendingTasks executes n pending tasks from mainThreadTask and
+// workerTasks. Returns the number of tasks executed.
+func (s *System) drainPendingTasks(n int) int {
+	done := 0
+	for done < n {
 		select {
 		case f := <-s.mainThreadTask:
 			f()
-			select {
-			case <-s.taskTokens:
-			default:
-			}
+			done++
+		case f := <-s.workerTasks:
+			f()
+			done++
 		default:
-			return
+			return done
 		}
+	}
+	return done
+}
+
+func (s *System) runMainThreadTask() {
+	for s.drainPendingTasks(cap(s.mainThreadTask)+cap(s.workerTasks)) > 0 {
 	}
 }
 
@@ -984,14 +993,12 @@ func (s *System) runMainThreadTaskBudget(budget time.Duration) {
 		select {
 		case f := <-s.mainThreadTask:
 			f()
-			select {
-			case <-s.taskTokens:
-			default:
-			}
-			if len(s.mainThreadTask) == 0 || time.Now().After(deadline) {
-				return
-			}
+		case f := <-s.workerTasks:
+			f()
 		default:
+			return
+		}
+		if time.Now().After(deadline) {
 			return
 		}
 	}
@@ -1051,8 +1058,8 @@ func (s *System) await(fps int) bool {
 			if d := now.Sub(s.lastFrameTime); d >= s.frameLogThreshold {
 				// No runtime.ReadMemStats here: it stops the world and
 				// would inflate the very spike being measured.
-				LogMessage("[frame] %dms tasks=%d tokens=%d",
-					d.Milliseconds(), len(s.mainThreadTask), len(s.taskTokens))
+				LogMessage("[frame] %dms tasks=%d workerTasks=%d",
+					d.Milliseconds(), len(s.mainThreadTask), len(s.workerTasks))
 			}
 		}
 		s.lastFrameTime = now
@@ -1343,6 +1350,14 @@ func (s *System) dropCanceledLoadData() {
 		}
 	}
 drained:
+	for {
+		select {
+		case <-s.workerTasks:
+		default:
+			goto workerDrained
+		}
+	}
+workerDrained:
 	s.loadMutex.Lock()
 	defer s.loadMutex.Unlock()
 

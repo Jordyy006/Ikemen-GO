@@ -56,6 +56,9 @@ type AVIRecorder struct {
 
 	capW, capH int       // window size at capture time
 	start      time.Time // recording start
+
+	err          error // first I/O error; further writes are skipped
+	failedLogged bool
 }
 
 // vidFrame is one captured frame handed from the capture side (main
@@ -69,25 +72,54 @@ func (a *AVIRecorder) pos() int64 {
 	return p
 }
 
+// setErr records the first write error so callers can report a truncated
+// or incomplete recording instead of silently producing a broken file.
+func (a *AVIRecorder) setErr(err error) {
+	if err != nil && a.err == nil {
+		a.err = err
+	}
+}
+
 func (a *AVIRecorder) fourCC(s string) {
-	_, _ = a.f.Write([]byte(s))
+	if a.err != nil {
+		return
+	}
+	_, err := a.f.Write([]byte(s))
+	a.setErr(err)
 }
 
 func (a *AVIRecorder) u32(v uint32) {
-	_ = binary.Write(a.f, binary.LittleEndian, v)
+	if a.err != nil {
+		return
+	}
+	a.setErr(binary.Write(a.f, binary.LittleEndian, v))
 }
 
 func (a *AVIRecorder) u16(v uint16) {
-	_ = binary.Write(a.f, binary.LittleEndian, v)
+	if a.err != nil {
+		return
+	}
+	a.setErr(binary.Write(a.f, binary.LittleEndian, v))
 }
 
 func (a *AVIRecorder) patchU32(pos int64, v uint32) {
+	if a.err != nil {
+		return
+	}
 	cur := a.pos()
 	var buf [4]byte
 	binary.LittleEndian.PutUint32(buf[:], v)
-	_, _ = a.f.Seek(pos, io.SeekStart)
-	_, _ = a.f.Write(buf[:])
-	_, _ = a.f.Seek(cur, io.SeekStart)
+	if _, err := a.f.Seek(pos, io.SeekStart); err != nil {
+		a.setErr(err)
+		return
+	}
+	if _, err := a.f.Write(buf[:]); err != nil {
+		a.setErr(err)
+		return
+	}
+	if _, err := a.f.Seek(cur, io.SeekStart); err != nil {
+		a.setErr(err)
+	}
 }
 
 // NewAVIRecorder creates path and writes the AVI header placeholders.
@@ -172,20 +204,33 @@ func NewAVIRecorder(path string, width, height, fps int) (*AVIRecorder, error) {
 	a.moviSizePos = a.pos()
 	a.u32(0) // patched on Close
 	a.fourCC("movi")
+	if a.err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("video header: %w", a.err)
+	}
 	return a, nil
 }
 
-// WriteFrame appends one JPEG frame.
-func (a *AVIRecorder) WriteFrame(jpegData []byte) {
+// WriteFrame appends one JPEG frame. It returns the first write error and
+// does not append further frames once the file is in a failed state.
+func (a *AVIRecorder) WriteFrame(jpegData []byte) error {
 	if a == nil || a.f == nil || len(jpegData) == 0 {
-		return
+		return nil
+	}
+	if a.err != nil {
+		return a.err
 	}
 	pos := a.pos()
 	a.fourCC("00dc")
 	a.u32(uint32(len(jpegData)))
-	_, _ = a.f.Write(jpegData)
-	if len(jpegData)%2 == 1 {
-		_, _ = a.f.Write([]byte{0})
+	if a.err == nil {
+		_, a.err = a.f.Write(jpegData)
+	}
+	if a.err == nil && len(jpegData)%2 == 1 {
+		_, a.err = a.f.Write([]byte{0})
+	}
+	if a.err != nil {
+		return a.err
 	}
 	a.index = append(a.index, aviIndexEntry{offset: pos - a.moviListPos, length: int64(len(jpegData))})
 	if len(jpegData) > a.maxFrameSize {
@@ -195,6 +240,7 @@ func (a *AVIRecorder) WriteFrame(jpegData []byte) {
 	// Keep the header valid after every frame: the game can terminate through
 	// Lua's os.exit(), which bypasses shutdown() and any finalization.
 	a.patchHeader(a.pos(), false)
+	return a.err
 }
 
 // effectiveFPS is the measured average frame rate: frames written over the
@@ -257,9 +303,12 @@ func (a *AVIRecorder) Close() error {
 	}
 	a.patchHeader(a.pos(), true)
 
-	err := a.f.Close()
+	closeErr := a.f.Close()
 	a.f = nil
-	return err
+	if a.err != nil {
+		return fmt.Errorf("video write failed: %w", a.err)
+	}
+	return closeErr
 }
 
 // downscaleRGBA box-filters src (sw x sh) into dst (dw x dh).
@@ -353,7 +402,10 @@ func (a *AVIRecorder) encodeLoop() {
 		}
 		buf.Reset()
 		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err == nil && buf.Len() > 0 {
-			a.WriteFrame(buf.Bytes())
+			if err := a.WriteFrame(buf.Bytes()); err != nil && !a.failedLogged {
+				a.failedLogged = true
+				LogMessage("Video recording failed: %v", err)
+			}
 		}
 		select {
 		case a.pool <- job.pix:
