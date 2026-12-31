@@ -55,9 +55,10 @@ premier push et la première CI depuis cette règle.
   Reste : renderer GPU de sprites (shaders D3D11), UI de combat complète.
 - M6 : **partiel** — `ikemen-audio` (décodage WAV PCM 8/16 + float32 depuis les
   `.snd`, `SoundBank`, `mix_stereo`), `ikemen-input` (parseur `.cmd`
-  `[Command] name/command/time/buffer.time` + `PadState`), `ikemen-script`
+  `[Command] name/command/time/buffer.time`, `PadState`, `CommandBuffer` :
+  matching des motions `D, DF, F, a` dans la fenêtre `time`), `ikemen-script`
   (Lua 5.4 embarqué via `mlua`, hook `log`). Reste : sortie audio temps réel,
-  buffer de commandes, API Lua complète, vidéo.
+  API Lua complète, vidéo.
 - M7 : **en cours** — `ikemen-net::RollbackBuffer` (anneau de snapshots par
   frame, `invalidate_after` pour les états spéculatifs), `Sim::snapshot()` /
   `Sim::restore()`, test de rejeu déterministe (checkpoint frame 5 → 7 ticks
