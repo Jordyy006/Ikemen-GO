@@ -84,6 +84,128 @@ impl RollbackBuffer {
     }
 }
 
+/// Game driven by a [`RollbackSession`]: a snapshot/restore pair and a `step`
+/// that advances the simulation by one tick for the given inputs.
+pub trait RollbackGame {
+    type Input: Copy + Default + PartialEq;
+    fn snapshot(&self) -> GameState;
+    fn restore(&mut self, state: &GameState);
+    fn step(&mut self, inputs: [Self::Input; 2]);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionError {
+    /// The snapshot needed to roll back to `frame` is not in the ring.
+    MissingSnapshot(i32),
+}
+
+impl std::fmt::Display for SessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SessionError::MissingSnapshot(frame) => {
+                write!(f, "no rollback snapshot for frame {frame}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+/// Deterministic rollback session: local inputs are applied immediately, the
+/// remote player is predicted from its last confirmed input, and a late
+/// confirmed input that differs triggers a rollback + resimulation from the
+/// saved snapshot (`rollback.go` loop, without the actual packet transport).
+#[derive(Debug)]
+pub struct RollbackSession<G: RollbackGame> {
+    pub game: G,
+    pub local_player: usize,
+    pub frame: i32,
+    pub mispredictions: u32,
+    buffer: RollbackBuffer,
+    local_log: std::collections::BTreeMap<i32, G::Input>,
+    remote_log: std::collections::BTreeMap<i32, G::Input>,
+    used: std::collections::BTreeMap<i32, [G::Input; 2]>,
+}
+
+impl<G: RollbackGame> RollbackSession<G> {
+    /// Creates a session; `capacity` is the rollback window in frames.
+    pub fn new(game: G, local_player: usize, capacity: usize) -> Self {
+        Self {
+            game,
+            local_player: local_player % 2,
+            frame: 0,
+            mispredictions: 0,
+            buffer: RollbackBuffer::new(capacity),
+            local_log: std::collections::BTreeMap::new(),
+            remote_log: std::collections::BTreeMap::new(),
+            used: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Inputs used for frame `f`: local inputs from the local log, remote
+    /// inputs from the confirmed log, predicted with the last confirmed
+    /// remote input when missing.
+    fn inputs_for(&self, f: i32) -> [G::Input; 2] {
+        let mut inputs = [G::Input::default(); 2];
+        let opp = 1 - self.local_player;
+        inputs[self.local_player] = self.local_log.get(&f).copied().unwrap_or_default();
+        inputs[opp] = match self.remote_log.get(&f) {
+            Some(v) => *v,
+            None => self
+                .remote_log
+                .range(..f)
+                .next_back()
+                .map(|(_, v)| *v)
+                .unwrap_or_default(),
+        };
+        inputs
+    }
+
+    /// Simulates one frame with `local_input`; remote input is predicted.
+    pub fn advance(&mut self, local_input: G::Input) {
+        let f = self.frame;
+        self.local_log.insert(f, local_input);
+        let inputs = self.inputs_for(f);
+        self.buffer.save(f, self.game.snapshot());
+        self.game.step(inputs);
+        self.used.insert(f, inputs);
+        self.frame += 1;
+    }
+
+    /// Confirms the remote input of `frame`. When it differs from what was
+    /// simulated, the session rolls back to that frame and resimulates every
+    /// frame up to the present. Returns `true` on a rollback.
+    pub fn receive_remote(&mut self, frame: i32, input: G::Input) -> Result<bool, SessionError> {
+        self.remote_log.insert(frame, input);
+        let start = frame.max(0);
+        let mut mismatch = None;
+        for k in start..self.frame {
+            let want = self.inputs_for(k);
+            if self.used.get(&k) != Some(&want) {
+                mismatch = Some(k);
+                break;
+            }
+        }
+        let Some(start) = mismatch else {
+            return Ok(false);
+        };
+        let snapshot = self
+            .buffer
+            .load(start)
+            .ok_or(SessionError::MissingSnapshot(start))?
+            .clone();
+        self.game.restore(&snapshot);
+        for k in start..self.frame {
+            let inputs = self.inputs_for(k);
+            self.buffer.save(k, self.game.snapshot());
+            self.game.step(inputs);
+            self.used.insert(k, inputs);
+        }
+        self.mispredictions += 1;
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -59,11 +59,14 @@ premier push et la première CI depuis cette règle.
   matching des motions `D, DF, F, a` dans la fenêtre `time`), `ikemen-script`
   (Lua 5.4 embarqué via `mlua`, hook `log`). Reste : sortie audio temps réel,
   API Lua complète, vidéo.
-- M7 : **en cours** — `ikemen-net::RollbackBuffer` (anneau de snapshots par
-  frame, `invalidate_after` pour les états spéculatifs), `Sim::snapshot()` /
-  `Sim::restore()`, test de rejeu déterministe (checkpoint frame 5 → 7 ticks
-  → même checksum que le run interrompu). Reste : session ggrs (échange de
-  paquets, prédiction d'inputs), replay.
+- M7 : **fait (réduit)** — `ikemen-net::RollbackBuffer` (anneau de snapshots,
+  `invalidate_after`), `Sim::snapshot()` / `Sim::restore()`,
+  `RollbackSession<G: RollbackGame>` : prédiction de l'input distant (dernier
+  input confirmé), `receive_remote(frame, input)` détecte la misprediction,
+  restaure le snapshot de la frame et resimule jusqu'à la frame courante.
+  Test : peer 0 avec inputs distants retardés de 4 frames → `mispredictions > 0`
+  et checksum final identique au run autoritaire. Reste : transport réseau réel
+  (pas de ggrs), input delay, détection de desync, replay.
 - M8 : non commencé.
 
 Cumul atteint : M0 8 + M1 7 + M2 15 + M3 22 + M4 20 = **72 %** → premier push

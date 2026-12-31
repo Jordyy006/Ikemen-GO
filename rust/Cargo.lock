@@ -191,7 +191,10 @@ dependencies = [
 name = "ikemen-net"
 version = "0.1.0"
 dependencies = [
+ "ikemen-air",
+ "ikemen-sim",
  "ikemen-state",
+ "ikemen-vm",
 ]
 
 [[package]]

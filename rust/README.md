@@ -26,7 +26,7 @@ been proven.
 | Renderer (D3D11) | `render_d3d11_windows.go` | `ikemen-render`, `ikemen-app` | **fait (réduit)** — canvas logiciel RGBA8, blit sprites/animations, export PNG, CLI `render` ; fenêtre D3D11 (`windows` 0.58) présentant la scène CPU (personnages, barres de vie, sol, entrées clavier). Reste : renderer GPU de sprites, UI complète |
 | Boucle de combat (M4, réduite) | `char.go` (`actionRun`, `posUpdate`), `stage.go`, `camera.go` | `ikemen-sim::machine::Sim` | physique aérienne/sol, collision Clsn1/Clsn2 via frames AIR, HitDef simplifié, hitstun/hitpause, knockback + atterrissage, garde simple, corner push, caméra, round/timer/winner. Gate : round simulé sans rendu |
 | Audio, input, video, Lua | `audio_sdl.go`, `input.go`, `video_ffmpeg.go`, `script.go` | `ikemen-audio`, `ikemen-input`, `ikemen-script` | **partiel** — WAV PCM 8/16 + float32 décodé depuis les `.snd`, mixage stéréo `mix_stereo` ; parseur `.cmd` ; Lua 5.4 (`mlua`) avec hook `log`. Reste : sortie audio temps réel, buffer de commandes, API Lua complète, vidéo |
-| Netplay / rollback | `netplay.go`, `rollback.go` | `ikemen-net` | en cours — `RollbackBuffer` (anneau de snapshots, invalidation), `Sim::snapshot/restore`, rejeu déterministe testé ; session ggrs à faire |
+| Netplay / rollback | `netplay.go`, `rollback.go` | `ikemen-net` | **fait (réduit)** — `RollbackBuffer`, `Sim::snapshot/restore`, `RollbackSession` (prédiction input distant, misprediction → rollback + resimulation, test de convergence vers le run autoritaire). Reste : transport réseau/ggrs, input delay, détection de desync, replay |
 
 ### Validation gap
 
