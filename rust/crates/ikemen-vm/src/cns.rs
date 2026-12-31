@@ -304,6 +304,21 @@ fn section_from_pairs(pairs: &[(String, String)]) -> IniSection {
     section
 }
 
+/// M.U.G.E.N two-word trigger names (`vel x`, `vel y`, `pos x`, `pos y`) are
+/// folded to single identifiers the expression parser accepts.
+fn normalize_trigger_names(src: &str) -> String {
+    let mut s = src.to_string();
+    for (from, to) in [
+        ("vel x", "velx"),
+        ("vel y", "vely"),
+        ("pos x", "posx"),
+        ("pos y", "posy"),
+    ] {
+        s = s.replace(from, to);
+    }
+    s
+}
+
 /// Parses `triggerall` / `triggerN` (`parseTriggerNumber`).
 pub fn parse_trigger_number(name: &str) -> Option<(i32, bool)> {
     let suffix = name.strip_prefix("trigger")?;
@@ -333,7 +348,8 @@ fn build_controller(source: &str, pairs: Vec<(String, String)>) -> Result<Contro
             let Some((number, is_all)) = parse_trigger_number(&key) else {
                 return Err(CnsError::Message(format!("Invalid trigger name: {key}")));
             };
-            let expr = parse_expression(&data)
+            let normalized = normalize_trigger_names(&data);
+            let expr = parse_expression(&normalized)
                 .map_err(|e| CnsError::Message(format!("trigger {key}: {e}")))?;
             triggers.push(Trigger {
                 number: if is_all { 0 } else { number },

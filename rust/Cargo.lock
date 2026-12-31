@@ -242,6 +242,7 @@ name = "ikemen-sim"
 version = "0.1.0"
 dependencies = [
  "ikemen-air",
+ "ikemen-core",
  "ikemen-state",
  "ikemen-vm",
  "thiserror",

@@ -668,6 +668,112 @@ trigger1 = 1
 }
 
 #[test]
+fn hitdef_hittime_and_pausetime_params_are_used() {
+    let cns = "\
+[Statedef 0]
+type = S
+physics = S
+anim = 0
+
+[State 0, attack]
+type = ChangeState
+value = 200
+trigger1 = time = 1 && power > 0
+
+[Statedef 200]
+type = A
+movetype = A
+physics = S
+anim = 200
+
+[State 200, hit]
+type = HitDef
+damage = 30
+hittime = 5
+pausetime = 4, 6
+trigger1 = time = 0
+
+[State 200, back]
+type = ChangeState
+value = 0
+trigger1 = time = 20
+
+[Statedef 5000]
+type = A
+movetype = H
+physics = N
+anim = 5000
+";
+    let table = compiled(cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let a = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    let ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ia].state.no, 200);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 70);
+    assert_eq!(sim.chars[ia].hitpause, 4);
+    assert_eq!(sim.chars[ib].hitpause, 6);
+    assert_eq!(sim.chars[ib].hitstun, 5);
+}
+
+#[test]
+fn vel_and_pos_triggers_are_evaluated() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, v]
+type = VarSet
+v = 0
+value = 1
+trigger1 = vel x > 0
+[State 1, p]
+type = VarSet
+v = 1
+value = 1
+trigger1 = pos y < 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    ch.vel = [2.0, 0.0];
+    ch.pos = [0.0, -5.0];
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[idx].vars[0], 1);
+    assert_eq!(sim.chars[idx].vars[1], 1);
+}
+
+#[test]
+fn snapshot_carries_the_rng_seed() {
+    let mut sim = Sim::new(StateTable::default());
+    sim.rng = ikemen_core::Rng::new(1234);
+    let _ = sim.rng.random();
+    let seed = sim.rng.seed();
+    let snap = sim.snapshot();
+    let _ = sim.rng.random();
+    assert_ne!(sim.rng.seed(), seed);
+    sim.restore(&snap);
+    assert_eq!(sim.rng.seed(), seed);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]

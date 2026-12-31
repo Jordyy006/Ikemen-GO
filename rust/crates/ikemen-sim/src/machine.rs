@@ -134,7 +134,7 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         "velset" | "veladd" | "velmul" => &["x", "y"],
         "posset" | "posadd" => &["x", "y"],
         "lifeadd" | "poweradd" | "ctrlset" => &["value"],
-        "hitdef" => &["damage"],
+        "hitdef" => &["damage", "hittime"],
         "changeanim" | "changeanim2" | "lifeset" | "powerset" => &["value"],
         "varrangeset" => &["value", "fvalue", "first", "last"],
         "gravity" | "turn" | "null" | "depth" | "hitfallvel" | "movehitreset" | "statetypeset" => {
@@ -461,9 +461,24 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "hitdef" => {
             let damage = param_i32(ctrl, "damage", ch)?.unwrap_or(0);
+            let hittime = param_i32(ctrl, "hittime", ch)?.unwrap_or(12).max(0);
+            let mut pauses = [3i32, 3i32];
+            if let Some(raw) = ctrl.raw_params.get("pausetime") {
+                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<i32>().ok());
+                if let Some(a) = it.next() {
+                    pauses[0] = a.max(0);
+                    pauses[1] = pauses[0];
+                }
+                if let Some(b) = it.next() {
+                    pauses[1] = b.max(0);
+                }
+            }
             ch.hitdef = Some(HitDefRun {
                 damage,
                 already_hit: false,
+                hittime,
+                pause_attacker: pauses[0],
+                pause_defender: pauses[1],
             });
             Ok(ExecResult::Executed)
         }
@@ -752,6 +767,8 @@ pub struct Sim {
     /// Expressions that failed to evaluate (unported triggers); each such
     /// trigger counts as false instead of stopping the match.
     pub warnings: BTreeSet<String>,
+    /// Deterministic match RNG (`SystemStateVars.randseed`).
+    pub rng: ikemen_core::Rng,
 }
 
 impl Default for Sim {
@@ -771,6 +788,7 @@ impl Default for Sim {
             round_winner: None,
             round_wins: Vec::new(),
             warnings: BTreeSet::new(),
+            rng: ikemen_core::Rng::new(0),
         }
     }
 }
@@ -866,6 +884,7 @@ impl Sim {
     pub fn snapshot(&self) -> GameState {
         GameState {
             frame: self.frame,
+            rng_seed: self.rng.seed(),
             chars: self.chars.clone(),
             round: RoundState {
                 time: self.round_time,
@@ -880,6 +899,7 @@ impl Sim {
     /// Restores a snapshot taken by [`Sim::snapshot`].
     pub fn restore(&mut self, state: &GameState) {
         self.frame = state.frame;
+        self.rng = ikemen_core::Rng::new(state.rng_seed);
         self.chars = state.chars.clone();
         self.round_time = state.round.time;
         self.round_over = state.round.over;
@@ -1195,7 +1215,7 @@ impl Sim {
                     };
                     self.chars[a].pos[0] -= facing * excess;
                 }
-                self.chars[a].hitpause = 3;
+                self.chars[a].hitpause = hd.pause_attacker;
                 let def = &mut self.chars[d];
                 def.life = def.life.saturating_sub(hd.damage);
                 def.state.prev_no = def.state.no;
@@ -1206,8 +1226,8 @@ impl Sim {
                 def.anim_time = 0;
                 def.vel = [facing * def.facing * 2.0, -4.0];
                 def.hitdef = None;
-                def.hitstun = 12;
-                def.hitpause = 3;
+                def.hitstun = hd.hittime;
+                def.hitpause = hd.pause_defender;
                 break;
             }
         }

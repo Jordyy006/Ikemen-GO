@@ -73,6 +73,12 @@ pub struct HitDefRun {
     pub damage: i32,
     /// A hit already connected: this hitdef activation cannot hit again.
     pub already_hit: bool,
+    /// `hittime`: hitstun applied on hit.
+    pub hittime: i32,
+    /// `pausetime` first value: hitpause of the attacker.
+    pub pause_attacker: i32,
+    /// `pausetime` second value: hitpause of the defender.
+    pub pause_defender: i32,
 }
 
 /// Default number of integer/fvar variables per character.
@@ -312,6 +318,9 @@ impl GameState {
                     bytes.push(1);
                     bytes.extend_from_slice(&h.damage.to_le_bytes());
                     bytes.push(u8::from(h.already_hit));
+                    bytes.extend_from_slice(&h.hittime.to_le_bytes());
+                    bytes.extend_from_slice(&h.pause_attacker.to_le_bytes());
+                    bytes.extend_from_slice(&h.pause_defender.to_le_bytes());
                 }
                 None => bytes.push(0),
             }
