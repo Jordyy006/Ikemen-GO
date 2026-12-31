@@ -12,6 +12,9 @@ members = [
     "crates/ikemen-sim",
     "crates/ikemen-render",
     "crates/ikemen-net",
+    "crates/ikemen-audio",
+    "crates/ikemen-input",
+    "crates/ikemen-script",
     "crates/ikemen-cli",
     "crates/ikemen-app",
 ]

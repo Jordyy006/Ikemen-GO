@@ -1,0 +1,13 @@
+[package]
+name = "ikemen-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ikemen-snd = { path = "../ikemen-snd" }
+thiserror.workspace = true

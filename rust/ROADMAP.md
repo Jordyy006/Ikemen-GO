@@ -47,11 +47,17 @@ premier push et la première CI depuis cette règle.
   Gate atteinte : un round simulé sans rendu. Simplifications restantes :
   GetHitVar générique (fall/guard paramétrés), win poses, vrai stage
   multi-couches, hitboxes multiples.
-- M5 : **en cours** — `ikemen-render` : canvas RGBA8 logiciel, blit de
+- M5 : **fait (réduit)** — `ikemen-render` : canvas RGBA8 logiciel, blit de
   sprites SFF (indexés + palette, RGBA) avec alpha et miroir, `draw_anim_frame`
-  (frame AIR courante + offsets), export PNG, CLI `render`. Reste : backend
-  D3D11 via `windows` crate (présentation de ce même canvas), win/scene UI.
-- M6 : non commencé.
+  (frame AIR courante + offsets), export PNG, CLI `render`. `ikemen-app` :
+  fenêtre D3D11 (`windows` 0.58) présentant la scène CPU — personnages depuis
+  SFF/AIR, HUD (barres de vie), fond/sol, entrées clavier (flèches, A, R, Esc).
+  Reste : renderer GPU de sprites (shaders D3D11), UI de combat complète.
+- M6 : **partiel** — `ikemen-audio` (décodage WAV PCM 8/16 + float32 depuis les
+  `.snd`, `SoundBank`, `mix_stereo`), `ikemen-input` (parseur `.cmd`
+  `[Command] name/command/time/buffer.time` + `PadState`), `ikemen-script`
+  (Lua 5.4 embarqué via `mlua`, hook `log`). Reste : sortie audio temps réel,
+  buffer de commandes, API Lua complète, vidéo.
 - M7 : **en cours** — `ikemen-net::RollbackBuffer` (anneau de snapshots par
   frame, `invalidate_after` pour les états spéculatifs), `Sim::snapshot()` /
   `Sim::restore()`, test de rejeu déterministe (checkpoint frame 5 → 7 ticks
