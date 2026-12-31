@@ -7,10 +7,10 @@
 //! of the tick, otherwise increment the state time. Then advance physics and
 //! resolve hitboxes (Clsn1 vs Clsn2 from the AIR animation).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use ikemen_air::{frame_at, AnimFrame, AnimationTable};
-use ikemen_state::{CharState, GameState, HitDefRun};
+use ikemen_state::{CharState, GameState, HitDefRun, RoundState};
 use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
 use thiserror::Error;
@@ -58,7 +58,7 @@ pub struct StateTable {
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 14] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 23] = [
     "changestate",
     "varset",
     "varadd",
@@ -73,18 +73,30 @@ pub const SUPPORTED_CONTROLLERS: [&str; 14] = [
     "poweradd",
     "ctrlset",
     "hitdef",
+    "changeanim",
+    "gravity",
+    "turn",
+    "null",
+    "lifeset",
+    "powerset",
+    "selfstate",
+    "changeanim2",
+    "varrangeset",
 ];
 
 /// Parameters pre-compiled for each implemented controller. Returns `None`
 /// for controllers that are not implemented.
 fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
-        "changestate" => &["value", "ctrl"],
+        "changestate" | "selfstate" => &["value", "ctrl"],
         "varset" | "varadd" | "fvarset" | "fvaradd" => &["v", "value"],
         "velset" | "veladd" | "velmul" => &["x", "y"],
         "posset" | "posadd" => &["x", "y"],
         "lifeadd" | "poweradd" | "ctrlset" => &["value"],
         "hitdef" => &["damage"],
+        "changeanim" | "changeanim2" | "lifeset" | "powerset" => &["value"],
+        "varrangeset" => &["value", "fvalue", "first", "last"],
+        "gravity" | "turn" | "null" => &[],
         _ => return None,
     })
 }
@@ -164,9 +176,24 @@ pub enum ExecResult {
 /// Trigger combination: all `triggerall` must pass, then any numbered group
 /// passes when every line with that number is true.
 pub fn triggers_pass(ctrl: &CompiledController, ch: &CharState) -> Result<bool, EvalError> {
+    Ok(check_triggers(ctrl, ch, &mut BTreeSet::new()))
+}
+
+fn check_triggers(
+    ctrl: &CompiledController,
+    ch: &CharState,
+    warnings: &mut BTreeSet<String>,
+) -> bool {
+    let mut holds = |ops: &[Op]| match vm::run(ops, ch) {
+        Ok(v) => v.truthy(),
+        Err(e) => {
+            warnings.insert(e.to_string());
+            false
+        }
+    };
     for t in ctrl.triggers.iter().filter(|t| t.number == 0) {
-        if !vm::run(&t.ops, ch)?.truthy() {
-            return Ok(false);
+        if !holds(&t.ops) {
+            return false;
         }
     }
     let numbered: Vec<_> = ctrl.triggers.iter().filter(|t| t.number > 0).collect();
@@ -175,16 +202,16 @@ pub fn triggers_pass(ctrl: &CompiledController, ch: &CharState) -> Result<bool, 
         let number = numbered[i].number;
         let mut group_ok = true;
         while i < numbered.len() && numbered[i].number == number {
-            if !vm::run(&numbered[i].ops, ch)?.truthy() {
+            if !holds(&numbered[i].ops) {
                 group_ok = false;
             }
             i += 1;
         }
         if group_ok {
-            return Ok(true);
+            return true;
         }
     }
-    Ok(false)
+    false
 }
 
 fn param(
@@ -219,8 +246,15 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
     if !triggers_pass(ctrl, ch)? {
         return Ok(ExecResult::Skipped);
     }
+    apply(ctrl, ch)
+}
+
+/// Runs the controller itself, triggers already checked.
+fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, EvalError> {
     match ctrl.name.as_str() {
-        "changestate" => {
+        // Without custom states from throws, SelfState and ChangeAnim2 behave
+        // like ChangeState and ChangeAnim.
+        "changestate" | "selfstate" => {
             let target = param_i32(ctrl, "value", ch)?.unwrap_or(0);
             if let Some(c) = param_i32(ctrl, "ctrl", ch)? {
                 ch.ctrl = c != 0;
@@ -269,9 +303,10 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
             Ok(ExecResult::Executed)
         }
         "velset" => {
-            let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
-            let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
-            ch.vel = [x, y];
+            // Only the components that are written change.
+            let x = param_f32(ctrl, "x", ch)?;
+            let y = param_f32(ctrl, "y", ch)?;
+            ch.vel = [x.unwrap_or(ch.vel[0]), y.unwrap_or(ch.vel[1])];
             Ok(ExecResult::Executed)
         }
         "veladd" => {
@@ -289,15 +324,15 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
             Ok(ExecResult::Executed)
         }
         "posset" => {
-            let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
-            let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
-            ch.pos = [x, y];
+            let x = param_f32(ctrl, "x", ch)?;
+            let y = param_f32(ctrl, "y", ch)?;
+            ch.pos = [x.unwrap_or(ch.pos[0]), y.unwrap_or(ch.pos[1])];
             Ok(ExecResult::Executed)
         }
         "posadd" => {
             let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
             let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
-            ch.pos[0] += x;
+            ch.pos[0] += x * ch.facing;
             ch.pos[1] += y;
             Ok(ExecResult::Executed)
         }
@@ -316,6 +351,52 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
             ch.ctrl = v != 0;
             Ok(ExecResult::Executed)
         }
+        "changeanim" | "changeanim2" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.anim_no = v;
+                // The tick increments anim_time afterwards, landing on 0.
+                ch.anim_time = -1;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "varrangeset" => {
+            let first = param_i32(ctrl, "first", ch)?.unwrap_or(0).max(0) as usize;
+            let last = param_i32(ctrl, "last", ch)?.map(|v| v.max(0) as usize);
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                let end = last.map_or(ch.vars.len(), |l| (l + 1).min(ch.vars.len()));
+                if let Some(range) = ch.vars.get_mut(first..end) {
+                    range.fill(v);
+                }
+            }
+            if let Some(v) = param_f32(ctrl, "fvalue", ch)? {
+                let end = last.map_or(ch.fvars.len(), |l| (l + 1).min(ch.fvars.len()));
+                if let Some(range) = ch.fvars.get_mut(first..end) {
+                    range.fill(v);
+                }
+            }
+            Ok(ExecResult::Executed)
+        }
+        "gravity" => {
+            ch.vel[1] += DEFAULT_YACCEL;
+            Ok(ExecResult::Executed)
+        }
+        "turn" => {
+            ch.facing = -ch.facing;
+            Ok(ExecResult::Executed)
+        }
+        "null" => Ok(ExecResult::Executed),
+        "lifeset" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.life = v.max(0);
+            }
+            Ok(ExecResult::Executed)
+        }
+        "powerset" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.power = v.max(0);
+            }
+            Ok(ExecResult::Executed)
+        }
         "hitdef" => {
             let damage = param_i32(ctrl, "damage", ch)?.unwrap_or(0);
             ch.hitdef = Some(HitDefRun {
@@ -326,6 +407,26 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
         }
         _ => Ok(ExecResult::Unsupported),
     }
+}
+
+/// M.U.G.E.N default `yaccel`.
+const DEFAULT_YACCEL: f32 = 0.44;
+/// Reduced player-push size (per-character size constants are not ported yet).
+const PUSH_WIDTH: f32 = 32.0;
+const PUSH_HEIGHT: f32 = 60.0;
+
+/// `Animation.AnimTime` (`curtime - totaltime`) from the elapsed ticks,
+/// wrapping inside the loop once the action has ended.
+fn anim_remaining(anims: &AnimationTable, ch: &CharState) -> i32 {
+    let Some(anim) = anims.get(ch.anim_no) else {
+        return 0;
+    };
+    let (total, looped) = (anim.totaltime, anim.looptime);
+    let mut time = ch.anim_time;
+    if total > 0 && looped > 0 && time > total {
+        time = total - looped + 1 + (time - total - 1) % looped;
+    }
+    time - total
 }
 
 fn physics_to_state_type(p: Physics) -> StateType {
@@ -393,6 +494,9 @@ pub struct Sim {
     pub round_winner: Option<usize>,
     /// Rounds won by each side (indices match `chars`).
     pub round_wins: Vec<u32>,
+    /// Expressions that failed to evaluate (unported triggers); each such
+    /// trigger counts as false instead of stopping the match.
+    pub warnings: BTreeSet<String>,
 }
 
 impl Default for Sim {
@@ -409,6 +513,7 @@ impl Default for Sim {
             round_over: false,
             round_winner: None,
             round_wins: Vec::new(),
+            warnings: BTreeSet::new(),
         }
     }
 }
@@ -444,6 +549,7 @@ impl Sim {
             ch.hitstun = 0;
             ch.hitpause = 0;
             ch.pending_state = None;
+            ch.state.ps.clear();
         }
     }
 
@@ -457,6 +563,7 @@ impl Sim {
             }
         }
         self.apply_physics();
+        self.push_and_clamp();
         self.resolve_hits();
         self.update_camera();
         self.update_round();
@@ -470,6 +577,12 @@ impl Sim {
         GameState {
             frame: self.frame,
             chars: self.chars.clone(),
+            round: RoundState {
+                time: self.round_time,
+                over: self.round_over,
+                winner: self.round_winner,
+                wins: self.round_wins.clone(),
+            },
             ..GameState::default()
         }
     }
@@ -478,6 +591,10 @@ impl Sim {
     pub fn restore(&mut self, state: &GameState) {
         self.frame = state.frame;
         self.chars = state.chars.clone();
+        self.round_time = state.round.time;
+        self.round_over = state.round.over;
+        self.round_winner = state.round.winner;
+        self.round_wins = state.round.wins.clone();
         self.update_camera();
     }
 
@@ -509,7 +626,8 @@ impl Sim {
             }
         });
         let time_over = self.round_time == 0;
-        if winner.is_some() || time_over {
+        let all_dead = !self.chars.is_empty() && self.chars.iter().all(|c| c.life <= 0);
+        if winner.is_some() || time_over || all_dead {
             self.round_over = true;
             self.round_winner = winner;
             if let Some(w) = winner {
@@ -557,10 +675,31 @@ impl Sim {
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
         let state_no = self.chars[i].state.no;
         if let Some(state) = self.table.states.get(&state_no) {
-            for ctrl in &state.controllers {
-                if execute(ctrl, &mut self.chars[i])? == ExecResult::Executed
-                    && self.chars[i].pending_state.is_some()
-                {
+            let ch = &mut self.chars[i];
+            if ch.state.ps.len() < state.controllers.len() {
+                ch.state.ps.resize(state.controllers.len(), 0);
+            }
+            for (n, ctrl) in state.controllers.iter().enumerate() {
+                // `persistent`, as in `StateBlock.Run`: counted before triggers.
+                if ch.state.ps[n] != i32::MAX {
+                    ch.state.ps[n] = ch.state.ps[n].saturating_sub(1);
+                }
+                if ch.state.ps[n] > 0 {
+                    continue;
+                }
+                ch.anim_remaining = anim_remaining(&self.anims, ch);
+                if !check_triggers(ctrl, ch, &mut self.warnings) {
+                    continue;
+                }
+                ch.state.ps[n] = if ctrl.persistent == 0 {
+                    i32::MAX
+                } else {
+                    ctrl.persistent
+                };
+                if let Err(e) = apply(ctrl, ch) {
+                    self.warnings.insert(e.to_string());
+                }
+                if ch.pending_state.is_some() {
                     break; // a ChangeState stops the remaining controllers of this tick
                 }
             }
@@ -570,6 +709,7 @@ impl Sim {
         if changed {
             self.chars[i].hitdef = None;
             self.chars[i].hitstun = 0;
+            self.chars[i].state.ps.clear();
             self.enter_state(i)?;
         } else {
             self.chars[i].state.time += 1;
@@ -595,8 +735,12 @@ impl Sim {
             self.chars[i].state.physics = physics_to_state_type(p);
         }
         if let Some(expr) = def.anim.clone() {
-            let v = eval(&expr, &self.chars[i])?;
-            self.chars[i].anim_no = v.as_i32();
+            match eval(&expr, &self.chars[i]) {
+                Ok(v) => self.chars[i].anim_no = v.as_i32(),
+                Err(e) => {
+                    self.warnings.insert(e.to_string());
+                }
+            }
         }
         self.chars[i].anim_time = 0;
         Ok(())
@@ -612,7 +756,7 @@ impl Sim {
                 // Knockback fall: gravity applies regardless of the state's
                 // physics until the character lands back on the ground.
                 ch.vel[1] += gravity;
-                ch.pos[0] += ch.vel[0];
+                ch.pos[0] += ch.vel[0] * ch.facing;
                 ch.pos[1] += ch.vel[1];
                 if ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
                     ch.pos[1] = 0.0;
@@ -621,24 +765,59 @@ impl Sim {
                     ch.state.prev_no = ch.state.no;
                     ch.state.no = 0;
                     ch.state.time = 0;
+                    ch.state.ps.clear();
                     ch.anim_no = 0;
                     ch.anim_time = 0;
                 }
                 continue;
             }
-            match ch.state.physics {
-                StateType::N | StateType::U => {}
-                StateType::A => {
-                    ch.vel[1] += gravity;
-                    ch.pos[0] += ch.vel[0];
-                    ch.pos[1] += ch.vel[1];
-                    // Ground level is y = 0 in this reduced model.
-                    if ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
-                        ch.pos[1] = 0.0;
-                        ch.vel[1] = 0.0;
-                    }
+            if ch.state.physics == StateType::A {
+                ch.vel[1] += gravity;
+            }
+            ch.pos[0] += ch.vel[0] * ch.facing;
+            ch.pos[1] += ch.vel[1];
+            // Ground level is y = 0 in this reduced model.
+            if ch.state.physics == StateType::A && ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
+                ch.pos[1] = 0.0;
+                ch.vel[1] = 0.0;
+            }
+        }
+    }
+
+    /// Idle characters face their opponent, overlapping characters push each
+    /// other apart and nobody leaves the stage walls.
+    fn push_and_clamp(&mut self) {
+        let [left, right] = self.stage_bounds;
+        if self.chars.len() == 2 {
+            let dx = self.chars[1].pos[0] - self.chars[0].pos[0];
+            for (i, dir) in [(0, dx), (1, -dx)] {
+                let ch = &mut self.chars[i];
+                if ch.ctrl && ch.state.no == 0 && ch.hitpause == 0 && dir != 0.0 {
+                    ch.facing = dir.signum();
                 }
-                _ => ch.pos[0] += ch.vel[0],
+            }
+        }
+        for ch in &mut self.chars {
+            ch.pos[0] = ch.pos[0].clamp(left, right);
+        }
+        for a in 0..self.chars.len() {
+            for b in a + 1..self.chars.len() {
+                let (pa, pb) = (self.chars[a].pos, self.chars[b].pos);
+                let dx = pb[0] - pa[0];
+                let overlap = PUSH_WIDTH - dx.abs();
+                if overlap <= 0.0
+                    || (pa[1] - pb[1]).abs() >= PUSH_HEIGHT
+                    || self.chars[a].life <= 0
+                    || self.chars[b].life <= 0
+                {
+                    continue;
+                }
+                let dir = if dx < 0.0 { -1.0 } else { 1.0 };
+                let new_a = (pa[0] - dir * overlap / 2.0).clamp(left, right);
+                // Whatever the wall swallowed on one side goes to the other.
+                let new_b = (new_a + dir * PUSH_WIDTH).clamp(left, right);
+                self.chars[a].pos[0] = (new_b - dir * PUSH_WIDTH).clamp(left, right);
+                self.chars[b].pos[0] = new_b;
             }
         }
     }
@@ -689,7 +868,7 @@ impl Sim {
                     self.chars[a].hitpause = 2;
                     let def = &mut self.chars[d];
                     def.hitpause = 2;
-                    def.vel[0] = facing; // small block pushback
+                    def.vel[0] = facing * def.facing; // small block pushback
                     continue;
                 }
                 // Corner push: if the defender is already at the wall, the
@@ -710,9 +889,10 @@ impl Sim {
                 def.state.prev_no = def.state.no;
                 def.state.no = 5000;
                 def.state.time = 0;
+                def.state.ps.clear();
                 def.anim_no = 5000;
                 def.anim_time = 0;
-                def.vel = [facing * 2.0, -4.0];
+                def.vel = [facing * def.facing * 2.0, -4.0];
                 def.hitdef = None;
                 def.hitstun = 12;
                 def.hitpause = 3;

@@ -106,7 +106,9 @@ impl Token {
 }
 
 const TWO_CHAR_OPS: [&str; 6] = ["**", "&&", "||", "<=", ">=", "!="];
-const SINGLE_OPS: [(&str, char); 15] = [
+const SINGLE_OPS: [(&str, char); 17] = [
+    ("[", '['),
+    ("]", ']'),
     ("=", '='),
     ("<", '<'),
     (">", '>'),
@@ -283,6 +285,10 @@ impl Parser {
                 break;
             }
             self.pos += 1;
+            if matches!(op, "=" | "!=") && self.eat_op("[") {
+                lhs = self.parse_range(lhs, op == "!=")?;
+                continue;
+            }
             let rhs = self.parse_bp(rbp)?;
             let Some(kind) = binop_of(op) else { break };
             lhs = Expr::Binary {
@@ -292,6 +298,41 @@ impl Parser {
             };
         }
         Ok(lhs)
+    }
+
+    /// `x = [lo, hi]` / `x = [lo, hi)`, rewritten as two comparisons. Ranges
+    /// opening with `(` are not supported.
+    fn parse_range(&mut self, value: Expr, negated: bool) -> Result<Expr, ExprError> {
+        let low = self.parse_bp(0)?;
+        if !self.eat_op(",") {
+            return Err(ExprError::UnexpectedToken("expected ,".to_string()));
+        }
+        let high = self.parse_bp(0)?;
+        let upper = if self.eat_op("]") {
+            BinOp::Le
+        } else if self.eat_op(")") {
+            BinOp::Lt
+        } else {
+            return Err(ExprError::UnexpectedToken("expected ] or )".to_string()));
+        };
+        let binary = |op, left, right| Expr::Binary {
+            op,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        let inside = binary(
+            BinOp::LogicalAnd,
+            binary(BinOp::Ge, value.clone(), low),
+            binary(upper, value, high),
+        );
+        Ok(if negated {
+            Expr::Unary {
+                op: UnaryOp::Not,
+                expr: Box::new(inside),
+            }
+        } else {
+            inside
+        })
     }
 
     fn parse_prefix(&mut self) -> Result<Expr, ExprError> {

@@ -2,7 +2,7 @@
 
 Native Rust rewrite of Ikemen GO, based on the DirectX 11 branch `replay-v100`
 (`src/render_d3d11_windows.go`). The Go engine stays intact as a reference until
-the Rust binary replaces it. CI: `.github/workflows/rust.yml` (Windows only).
+the Rust binary replaces it. CI: `.github/workflows/rust.yml` (Windows and Linux).
 
 **Scale check:** this workspace is a fraction of the job. Go `src/` is ~130,000
 lines, of which ~56,000 for `compiler.go` + `compiler_functions.go` +
@@ -22,7 +22,7 @@ been proven.
 | FNT v1 / v2 fonts | `font.go` | `ikemen-font` | ported — synthetic FNT v1 + repo `font/default-3x5.{def,sff}` |
 | Rollback state skeleton | `state.go`, `char.go` (`StateState`) | `ikemen-state` | skeleton — fields added as the corresponding Go code is ported |
 | CNS parsing + trigger expressions | `compiler.go` | `ikemen-vm` | parser porté (fixtures CNS synthétiques) + compilation des triggers en bytecode (pile) |
-| VM + `Char` (début) | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | VM à pile + boucle de tick `Sim` ; **14 contrôleurs sur 158** (`ChangeState`, `VarSet/VarAdd`, `FVarSet/FVarAdd`, `VelSet/VelAdd/VelMul`, `PosSet/PosAdd`, `LifeAdd`, `PowerAdd`, `CtrlSet`, `HitDef`) ; boucle de combat réduite testée : physique (gravité aérienne, sol y=0), collisions Clsn1/Clsn2 depuis les frames AIR, HitDef (dégâts, un coup par activation), hitstun état 5000. Reste : stage/caméra, GetHitVar complet, HitDef complet (guard, hitboxes multiples, etc.) |
+| VM + `Char` (début) | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | VM à pile + boucle de tick `Sim` ; **23 contrôleurs sur 158** (`ChangeState`, `VarSet/VarAdd`, `FVarSet/FVarAdd`, `VelSet/VelAdd/VelMul`, `PosSet/PosAdd`, `LifeAdd`, `PowerAdd`, `CtrlSet`, `HitDef`, `ChangeAnim`, `Gravity`, `Turn`, `Null`, `LifeSet`, `PowerSet`, `SelfState`, `ChangeAnim2`, `VarRangeSet`) ; poussée entre joueurs et murs ; boucle de combat réduite testée : physique (gravité aérienne, sol y=0), collisions Clsn1/Clsn2 depuis les frames AIR, HitDef (dégâts, un coup par activation), hitstun état 5000. Reste : stage/caméra, GetHitVar complet, HitDef complet (guard, hitboxes multiples, etc.) |
 | Renderer (D3D11) | `render_d3d11_windows.go` | `ikemen-render` | **en cours** — canvas logiciel RGBA8, blit sprites/animations, export PNG, CLI `render` ; backend D3D11 (`windows` crate) restant |
 | Boucle de combat (M4, réduite) | `char.go` (`actionRun`, `posUpdate`), `stage.go`, `camera.go` | `ikemen-sim::machine::Sim` | physique aérienne/sol, collision Clsn1/Clsn2 via frames AIR, HitDef simplifié, hitstun/hitpause, knockback + atterrissage, garde simple, corner push, caméra, round/timer/winner. Gate : round simulé sans rendu |
 | Audio, input, video, Lua | `audio_sdl.go`, `input.go`, `video_ffmpeg.go`, `script.go` | — | planned (rodio/kira, mlua, ffmpeg-next) |
@@ -38,6 +38,22 @@ been proven.
   inputs with `src/*.go` and the Rust crates and compare pixels/info.
   No real `.sff` (v1) or `.snd` sample has been found in the repository; they
   must be added as fixtures when available.
+
+## Known gaps
+
+`command`, `AnimElem` and other unported triggers evaluate to false and are
+listed in `Sim::warnings`. No ground friction yet; sprite X offsets are not
+mirrored when a character faces left.
+
+## Test window (Windows)
+
+```sh
+cargo run --release -p ikemen-app            # placeholder boxes: arrows, A, R, Esc
+cargo run --release -p ikemen-app -- <file.sff> <file.air> [file.cns]
+```
+
+The scene is composed on the CPU canvas and presented through D3D11; there is
+no GPU sprite renderer yet.
 
 ## Order of work (revised)
 

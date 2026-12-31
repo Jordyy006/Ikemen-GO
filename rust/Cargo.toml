@@ -13,6 +13,7 @@ members = [
     "crates/ikemen-render",
     "crates/ikemen-net",
     "crates/ikemen-cli",
+    "crates/ikemen-app",
 ]
 
 [workspace.package]

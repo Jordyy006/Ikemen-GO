@@ -1,3 +1,5 @@
+#![allow(clippy::field_reassign_with_default)]
+
 use ikemen_air::AnimationTable;
 use ikemen_sim::eval::eval;
 use ikemen_sim::machine::{CompiledController, ExecResult, Sim, StateTable};
@@ -263,7 +265,8 @@ fn combat_loop_applies_hitdef_damage_and_hitstun() {
     assert_eq!(sim.chars[ib].life, 70);
     assert_eq!(sim.chars[ib].state.no, 5000);
     assert_eq!(sim.chars[ib].anim_no, 5000);
-    assert_eq!(sim.chars[ib].vel, [2.0, -4.0]);
+    // Relative to the defender, who faces left: backwards in Go terms.
+    assert_eq!(sim.chars[ib].vel, [-2.0, -4.0]);
 
     // The hitdef can only hit once; both chars are frozen by hitpause for 3 ticks.
     let paused_time = sim.chars[ia].state.time;
@@ -385,7 +388,8 @@ fn knockback_falls_and_lands_back_in_state_zero() {
     sim.tick().unwrap();
     sim.tick().unwrap();
     assert_eq!(sim.chars[ib].state.no, 5000);
-    assert_eq!(sim.chars[ib].vel, [2.0, -4.0]);
+    // Relative to the defender, who faces left: backwards in Go terms.
+    assert_eq!(sim.chars[ib].vel, [-2.0, -4.0]);
     assert!(sim.chars[ib].hitstun > 0);
 
     let mut guard = 0;
@@ -427,7 +431,7 @@ fn guarding_defender_blocks_front_hits() {
     assert_eq!(sim.chars[ib].life, 100);
     assert_eq!(sim.chars[ib].state.no, 0);
     assert_eq!(sim.chars[ib].hitpause, 2);
-    assert_eq!(sim.chars[ib].vel[0], 1.0);
+    assert_eq!(sim.chars[ib].vel[0], -1.0);
 }
 
 #[test]
@@ -488,7 +492,9 @@ fn corner_push_moves_the_attacker_back_at_the_wall() {
     sim.tick().unwrap();
     assert_eq!(sim.chars[ib].life, 70);
     // The wall blocked the 16-px knockback: the attacker took it instead.
-    assert_eq!(sim.chars[ia].pos[0], 124.0);
+    // Player push first separates the overlapping pair (140 -> 128), then the
+    // 16 px knockback blocked by the wall moves the attacker to 112.
+    assert_eq!(sim.chars[ia].pos[0], 112.0);
 }
 
 #[test]
@@ -572,7 +578,8 @@ trigger1 = 1
     let idx = sim.add_char(ch);
     sim.tick().unwrap();
     assert_eq!(sim.chars[idx].vel, [1.5, 1.0]);
-    assert_eq!(sim.chars[idx].pos, [10.0, 20.0]);
+    // Velocity is applied after PosSet, even with physics N.
+    assert_eq!(sim.chars[idx].pos, [11.5, 21.0]);
     assert_eq!(sim.chars[idx].vars[1], 5);
     assert_eq!(sim.chars[idx].fvars[0], 1.5);
 }
@@ -587,4 +594,136 @@ fn compiled_executor_reports_unsupported_controllers() {
         ikemen_sim::machine::execute(ctrl, &mut ch).unwrap(),
         ExecResult::Unsupported
     );
+}
+
+#[test]
+fn players_push_apart_face_each_other_and_stay_inside_walls() {
+    let mut sim = Sim::default();
+    for x in [150.0, 160.0] {
+        let mut ch = CharState::default();
+        ch.life = 100;
+        ch.pos = [x, 0.0];
+        sim.add_char(ch);
+    }
+    sim.tick().unwrap();
+    let (a, b) = (&sim.chars[0], &sim.chars[1]);
+    assert_eq!(b.pos[0], 160.0);
+    assert_eq!(a.pos[0], 128.0);
+    assert_eq!((a.facing, b.facing), (1.0, -1.0));
+}
+
+#[test]
+fn changeanim_turn_gravity_and_lifeset_run() {
+    let cns = "[Statedef 0]\ntype = S\nphysics = N\n\n\
+        [State 0, a]\ntype = ChangeAnim\nvalue = 7\ntrigger1 = time = 0\n\n\
+        [State 0, b]\ntype = Gravity\ntrigger1 = time = 0\n\n\
+        [State 0, c]\ntype = LifeSet\nvalue = 42\ntrigger1 = time = 0\n\n\
+        [State 0, d]\ntype = Turn\ntrigger1 = time = 0\n";
+    let mut sim = Sim::new(StateTable::from_cns(&CnsFile::parse(cns).unwrap()).unwrap());
+    let mut ch = CharState::default();
+    ch.life = 100;
+    ch.ctrl = false;
+    sim.add_char(ch);
+    sim.tick().unwrap();
+    let ch = &sim.chars[0];
+    assert_eq!((ch.anim_no, ch.anim_time, ch.life), (7, 0, 42));
+    assert_eq!(ch.facing, -1.0);
+    assert!(ch.vel[1] > 0.0);
+}
+
+#[test]
+fn varrangeset_and_selfstate_run() {
+    let cns = "[Statedef 0]\ntype = S\nphysics = N\n\n\
+        [State 0, a]\ntype = VarRangeSet\nvalue = 9\nfirst = 2\nlast = 4\ntrigger1 = time = 0\n\n\
+        [State 0, b]\ntype = SelfState\nvalue = 10\ntrigger1 = time = 0\n\n\
+        [Statedef 10]\ntype = S\nphysics = N\n";
+    let mut sim = Sim::new(StateTable::from_cns(&CnsFile::parse(cns).unwrap()).unwrap());
+    sim.add_char(CharState {
+        life: 100,
+        ..CharState::default()
+    });
+    sim.tick().unwrap();
+    let ch = &sim.chars[0];
+    assert_eq!(&ch.vars[1..6], &[0, 9, 9, 9, 0]);
+    assert_eq!(ch.state.no, 10);
+}
+
+// Regressions found by review: one test per behaviour.
+fn review_sim(body: &str) -> Sim {
+    let cns = format!("[Statedef 0]\ntype = S\nphysics = N\n\n{body}");
+    Sim::new(StateTable::from_cns(&CnsFile::parse(&cns).unwrap()).unwrap())
+}
+
+fn review_char(facing: f32, life: i32) -> CharState {
+    CharState {
+        facing,
+        life,
+        ..CharState::default()
+    }
+}
+
+#[test]
+fn unported_triggers_are_false_and_reported() {
+    let mut sim = review_sim(
+        "[State 0, a]\ntype = LifeAdd\nvalue = 1\ntrigger1 = command = \"x\"\ntrigger2 = statetype = S\ntrigger2 = time = [0, 1]\n",
+    );
+    sim.add_char(review_char(1.0, 100));
+    for _ in 0..3 {
+        sim.tick().unwrap();
+    }
+    assert_eq!(sim.chars[0].life, 102);
+    assert_eq!(sim.warnings.len(), 1);
+}
+
+#[test]
+fn animtime_is_zero_when_the_action_ends() {
+    let mut sim = review_sim("[State 0, a]\ntype = LifeAdd\nvalue = 1\ntrigger1 = animtime = 0\n");
+    sim.anims =
+        ikemen_air::AnimationTable::from_text("t", "[Begin Action 0]\n0,0, 0,0, 4\n", false).0;
+    sim.add_char(review_char(1.0, 100));
+    for _ in 0..4 {
+        sim.tick().unwrap();
+    }
+    assert_eq!(sim.chars[0].life, 100);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[0].life, 101);
+}
+
+#[test]
+fn velset_is_partial_and_relative_to_facing() {
+    let mut sim = review_sim("[State 0, a]\ntype = VelSet\nx = 2\ntrigger1 = 1\n");
+    let mut ch = review_char(-1.0, 100);
+    ch.vel = [0.0, 5.0];
+    sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[0].vel, [2.0, 5.0]);
+    assert_eq!(sim.chars[0].pos, [-2.0, 5.0]);
+}
+
+#[test]
+fn persistent_zero_runs_once_per_state() {
+    let mut sim = review_sim(
+        "[State 0, a]\ntype = LifeAdd\nvalue = 1\ntrigger1 = 1\npersistent = 0\n\n[State 0, b]\ntype = PowerAdd\nvalue = 1\ntrigger1 = 1\npersistent = 2\n",
+    );
+    sim.add_char(review_char(1.0, 100));
+    for _ in 0..5 {
+        sim.tick().unwrap();
+    }
+    assert_eq!((sim.chars[0].life, sim.chars[0].power), (101, 3));
+}
+
+#[test]
+fn double_ko_ends_the_round_and_rollback_restores_it() {
+    let mut sim = review_sim("");
+    sim.add_char(review_char(1.0, 100));
+    sim.add_char(review_char(-1.0, 100));
+    let before = sim.snapshot();
+    sim.chars[0].life = 0;
+    sim.chars[1].life = 0;
+    sim.tick().unwrap();
+    assert!(sim.round_over);
+    assert_eq!(sim.round_winner, None);
+    sim.restore(&before);
+    assert!(!sim.round_over);
+    assert_eq!(sim.round_time, 60 * 60);
 }

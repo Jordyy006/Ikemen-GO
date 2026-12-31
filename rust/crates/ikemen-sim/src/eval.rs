@@ -87,7 +87,10 @@ pub(crate) fn eval_ident(name: &str, ch: &CharState) -> Result<Value, EvalError>
         "ctrl" => Value::Int(i32::from(ch.ctrl)),
         "facing" => Value::Float(ch.facing),
         "anim" => Value::Int(ch.anim_no),
-        "animtime" => Value::Int(ch.anim_time),
+        "animtime" => Value::Int(ch.anim_remaining),
+        "statetype" => Value::Str(format!("{:?}", ch.state.state_type).to_ascii_lowercase()),
+        "movetype" => Value::Str(format!("{:?}", ch.state.move_type).to_ascii_lowercase()),
+        "s" | "c" | "a" | "i" | "h" | "l" => Value::Str(lower.clone()),
         _ => return Err(EvalError::UnknownIdent(name.to_string())),
     })
 }

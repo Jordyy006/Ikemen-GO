@@ -87,6 +87,8 @@ pub struct CharState {
     pub pos: [f32; 2],
     pub vel: [f32; 2],
     pub facing: f32,
+    /// `AnimTime`: elapsed minus total duration (0 when the action ends).
+    pub anim_remaining: i32,
     pub life: i32,
     pub power: i32,
     pub anim_no: i32,
@@ -115,6 +117,7 @@ impl Default for CharState {
             pos: [0.0, 0.0],
             vel: [0.0, 0.0],
             facing: 1.0,
+            anim_remaining: 0,
             life: 0,
             power: 0,
             anim_no: 0,
@@ -170,6 +173,16 @@ pub struct GameState {
     pub rng_seed: i32,
     pub system: SystemState,
     pub chars: Vec<CharState>,
+    pub round: RoundState,
+}
+
+/// Round progress that a rollback must restore.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoundState {
+    pub time: i32,
+    pub over: bool,
+    pub winner: Option<usize>,
+    pub wins: Vec<u32>,
 }
 
 impl GameState {
