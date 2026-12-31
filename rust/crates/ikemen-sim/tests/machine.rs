@@ -826,6 +826,36 @@ trigger1 = time = 0
 }
 
 #[test]
+fn p2_triggers_read_the_opponent() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, low]
+type = VarSet
+v = 0
+value = 1
+trigger1 = p2life < 100
+[State 1, st]
+type = VarSet
+v = 1
+value = 1
+trigger1 = p2stateno = 300
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut a = CharState::default();
+    a.state.no = 1;
+    let ia = sim.add_char(a);
+    let mut b = CharState::default();
+    b.life = 50;
+    b.state.no = 300;
+    let _ib = sim.add_char(b);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ia].vars[0], 1);
+    assert_eq!(sim.chars[ia].vars[1], 1);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]

@@ -99,6 +99,35 @@ pub(crate) fn eval_ident(name: &str, ch: &CharState) -> Result<Value, EvalError>
     })
 }
 
+/// Like [`eval_ident`], but `p2*` identifiers read the opponent view.
+pub(crate) fn eval_ident_with(
+    name: &str,
+    ch: &CharState,
+    enemy: Option<&CharState>,
+) -> Result<Value, EvalError> {
+    let lower = name.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("p2") {
+        if let Some(e) = enemy {
+            return Ok(match rest {
+                "life" => Value::Int(e.life),
+                "power" => Value::Int(e.power),
+                "stateno" => Value::Int(e.state.no),
+                "ctrl" => Value::Int(i32::from(e.ctrl)),
+                "facing" => Value::Float(e.facing),
+                "anim" => Value::Int(e.anim_no),
+                "velx" => Value::Float(e.vel[0]),
+                "vely" => Value::Float(e.vel[1]),
+                "posx" => Value::Float(e.pos[0]),
+                "posy" => Value::Float(e.pos[1]),
+                "statetype" => Value::Str(format!("{:?}", e.state.state_type).to_ascii_lowercase()),
+                "movetype" => Value::Str(format!("{:?}", e.state.move_type).to_ascii_lowercase()),
+                _ => return Err(EvalError::UnknownIdent(name.to_string())),
+            });
+        }
+    }
+    eval_ident(name, ch)
+}
+
 pub(crate) fn eval_unary_value(op: UnaryOp, v: Value) -> Value {
     match op {
         UnaryOp::Neg => match v {

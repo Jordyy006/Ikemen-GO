@@ -240,15 +240,16 @@ pub enum ExecResult {
 /// Trigger combination: all `triggerall` must pass, then any numbered group
 /// passes when every line with that number is true.
 pub fn triggers_pass(ctrl: &CompiledController, ch: &CharState) -> Result<bool, EvalError> {
-    Ok(check_triggers(ctrl, ch, &mut BTreeSet::new()))
+    Ok(check_triggers(ctrl, ch, None, &mut BTreeSet::new()))
 }
 
 fn check_triggers(
     ctrl: &CompiledController,
     ch: &CharState,
+    enemy: Option<&CharState>,
     warnings: &mut BTreeSet<String>,
 ) -> bool {
-    let mut holds = |ops: &[Op]| match vm::run(ops, ch) {
+    let mut holds = |ops: &[Op]| match vm::run_with(ops, ch, enemy) {
         Ok(v) => v.truthy(),
         Err(e) => {
             warnings.insert(e.to_string());
@@ -1017,7 +1018,12 @@ impl Sim {
                     }
                     ch.anim_remaining = remaining;
                 }
-                if !check_triggers(ctrl, &self.chars[i], &mut self.warnings) {
+                let enemy = if i == 0 {
+                    self.chars.get(1)
+                } else {
+                    self.chars.first()
+                };
+                if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
                     continue;
                 }
                 self.chars[i].state.ps[n] = if ctrl.persistent == 0 {

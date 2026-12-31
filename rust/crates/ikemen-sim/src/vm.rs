@@ -3,10 +3,17 @@
 use ikemen_state::CharState;
 use ikemen_vm::bytecode::Op;
 
-use crate::eval::{apply_call, eval_binary_values, eval_ident, eval_unary_value, EvalError, Value};
+use crate::eval::{
+    apply_call, eval_binary_values, eval_ident_with, eval_unary_value, EvalError, Value,
+};
 
 /// Executes compiled ops against the character state and returns the top value.
 pub fn run(ops: &[Op], ch: &CharState) -> Result<Value, EvalError> {
+    run_with(ops, ch, None)
+}
+
+/// Like [`run`], with an optional opponent view for `p2*` identifiers.
+pub fn run_with(ops: &[Op], ch: &CharState, enemy: Option<&CharState>) -> Result<Value, EvalError> {
     let mut stack: Vec<Value> = Vec::new();
     let mut pc = 0usize;
 
@@ -25,7 +32,7 @@ pub fn run(ops: &[Op], ch: &CharState) -> Result<Value, EvalError> {
                 pc += 1;
             }
             Op::LoadIdent(name) => {
-                stack.push(eval_ident(name, ch)?);
+                stack.push(eval_ident_with(name, ch, enemy)?);
                 pc += 1;
             }
             Op::Call { name, argc } => {
