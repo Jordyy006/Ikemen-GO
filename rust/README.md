@@ -22,7 +22,7 @@ been proven.
 | FNT v1 / v2 fonts | `font.go` | `ikemen-font` | ported — synthetic FNT v1 + repo `font/default-3x5.{def,sff}` |
 | Rollback state skeleton | `state.go`, `char.go` (`StateState`) | `ikemen-state` | skeleton — fields added as the corresponding Go code is ported |
 | CNS parsing + trigger expressions | `compiler.go` | `ikemen-vm` | parser porté (fixtures CNS synthétiques) + compilation des triggers en bytecode (pile) |
-| VM + `Char` (début) | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | VM à pile + boucle de tick `Sim` ; **50 contrôleurs sur 158** (`ChangeState`, `VarSet/VarAdd`, `FVarSet/FVarAdd`, `VelSet/VelAdd/VelMul`, `PosSet/PosAdd`, `LifeAdd`, `PowerAdd`, `CtrlSet`, `HitDef`, `ChangeAnim`, `Gravity`, `Turn`, `Null`, `LifeSet`, `PowerSet`, `SelfState`, `ChangeAnim2`, `VarRangeSet`) ; poussée entre joueurs et murs ; boucle de combat réduite testée : physique (gravité aérienne, sol y=0), collisions Clsn1/Clsn2 depuis les frames AIR, HitDef (dégâts, un coup par activation), hitstun état 5000. Reste : stage/caméra, GetHitVar complet, HitDef complet (guard, hitboxes multiples, etc.) |
+| VM + `Char` (début) | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | VM à pile + boucle de tick `Sim` ; **62 contrôleurs sur 158** (`ChangeState`, `VarSet/VarAdd`, `FVarSet/FVarAdd`, `VelSet/VelAdd/VelMul`, `PosSet/PosAdd`, `LifeAdd`, `PowerAdd`, `CtrlSet`, `HitDef`, `ChangeAnim`, `Gravity`, `Turn`, `Null`, `LifeSet`, `PowerSet`, `SelfState`, `ChangeAnim2`, `VarRangeSet`) ; poussée entre joueurs et murs ; boucle de combat réduite testée : physique (gravité aérienne, sol y=0), collisions Clsn1/Clsn2 depuis les frames AIR, HitDef (dégâts, un coup par activation), hitstun état 5000. Reste : stage/caméra, GetHitVar complet, HitDef complet (guard, hitboxes multiples, etc.) |
 | Renderer (D3D11) | `render_d3d11_windows.go` | `ikemen-render` | **en cours** — canvas logiciel RGBA8, blit sprites/animations, export PNG, CLI `render` ; backend D3D11 (`windows` crate) restant |
 | Boucle de combat (M4, réduite) | `char.go` (`actionRun`, `posUpdate`), `stage.go`, `camera.go` | `ikemen-sim::machine::Sim` | physique aérienne/sol, collision Clsn1/Clsn2 via frames AIR, HitDef simplifié, hitstun/hitpause, knockback + atterrissage, garde simple, corner push, caméra, round/timer/winner. Gate : round simulé sans rendu |
 | Audio, input, video, Lua | `audio_sdl.go`, `input.go`, `video_ffmpeg.go`, `script.go` | — | planned (rodio/kira, mlua, ffmpeg-next) |
@@ -105,4 +105,5 @@ cargo run -p ikemen-cli -- cns-info <file.cns>
 - CNS parsing mirrors `stateCompileCNS` / `parseSection` / `parseTriggerNumber`
   where implemented: first key wins, `triggerall` sorted before numbered
   triggers, `persistent` normalization (`<= 0` → `MaxInt32`, `> 128` → `1`).
+
 

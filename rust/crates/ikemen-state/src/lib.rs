@@ -136,6 +136,9 @@ pub struct CharState {
     pub push_enabled: bool,
     /// `screenBound` camera constraint enabled.
     pub screen_bound: bool,
+    /// Indices of the targets this character owns (filled on a successful hit
+    /// and by `TargetAdd`).
+    pub targets: Vec<usize>,
 }
 
 impl Default for CharState {
@@ -174,6 +177,7 @@ impl Default for CharState {
             pos_freeze: false,
             push_enabled: true,
             screen_bound: true,
+            targets: Vec::new(),
         }
     }
 }
@@ -341,6 +345,10 @@ impl GameState {
                 u8::from(c.push_enabled),
                 u8::from(c.screen_bound),
             ]);
+            bytes.extend_from_slice(&(c.targets.len() as u32).to_le_bytes());
+            for t in &c.targets {
+                bytes.extend_from_slice(&(*t as u32).to_le_bytes());
+            }
         }
         fnv1a32(&bytes)
     }

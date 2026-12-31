@@ -60,7 +60,7 @@ pub struct StateTable {
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 50] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 62] = [
     "changestate",
     "varset",
     "varadd",
@@ -111,6 +111,18 @@ pub const SUPPORTED_CONTROLLERS: [&str; 50] = [
     "screenbound",
     "offset",
     "depth",
+    "targetadd",
+    "targetdrop",
+    "targetlifeadd",
+    "targetpoweradd",
+    "targetveladd",
+    "targetvelset",
+    "targetstate",
+    "targetfacing",
+    "targetdizzypointsadd",
+    "targetguardpointsadd",
+    "targetredlifeadd",
+    "targetscoreadd",
 ];
 
 /// Parameters pre-compiled for each implemented controller. Returns `None`
@@ -135,6 +147,17 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         | "assertspecial" => &["value"],
         "hitvelset" => &["x", "y"],
         "offset" => &["x", "y"],
+        "targetadd" => &["playerid"],
+        "targetdrop" => &["excludeid"],
+        "targetlifeadd"
+        | "targetpoweradd"
+        | "targetdizzypointsadd"
+        | "targetguardpointsadd"
+        | "targetredlifeadd"
+        | "targetscoreadd"
+        | "targetstate"
+        | "targetfacing" => &["id", "value"],
+        "targetveladd" | "targetvelset" => &["id", "x", "y"],
         _ => return None,
     })
 }
@@ -901,31 +924,38 @@ impl Sim {
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
         let state_no = self.chars[i].state.no;
         if let Some(state) = self.table.states.get(&state_no) {
-            let ch = &mut self.chars[i];
-            if ch.state.ps.len() < state.controllers.len() {
-                ch.state.ps.resize(state.controllers.len(), 0);
+            if self.chars[i].state.ps.len() < state.controllers.len() {
+                self.chars[i].state.ps.resize(state.controllers.len(), 0);
             }
             for (n, ctrl) in state.controllers.iter().enumerate() {
                 // `persistent`, as in `StateBlock.Run`: counted before triggers.
-                if ch.state.ps[n] != i32::MAX {
-                    ch.state.ps[n] = ch.state.ps[n].saturating_sub(1);
+                {
+                    let ch = &mut self.chars[i];
+                    if ch.state.ps[n] != i32::MAX {
+                        ch.state.ps[n] = ch.state.ps[n].saturating_sub(1);
+                    }
+                    if ch.state.ps[n] > 0 {
+                        continue;
+                    }
+                    ch.anim_remaining = anim_remaining(&self.anims, ch);
                 }
-                if ch.state.ps[n] > 0 {
+                if !check_triggers(ctrl, &self.chars[i], &mut self.warnings) {
                     continue;
                 }
-                ch.anim_remaining = anim_remaining(&self.anims, ch);
-                if !check_triggers(ctrl, ch, &mut self.warnings) {
-                    continue;
-                }
-                ch.state.ps[n] = if ctrl.persistent == 0 {
+                self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
                     i32::MAX
                 } else {
                     ctrl.persistent
                 };
-                if let Err(e) = apply(ctrl, ch) {
+                let result = if ctrl.name.starts_with("target") {
+                    run_target_controller(ctrl, &mut self.chars, i)
+                } else {
+                    apply(ctrl, &mut self.chars[i])
+                };
+                if let Err(e) = result {
                     self.warnings.insert(e.to_string());
                 }
-                if ch.pending_state.is_some() {
+                if self.chars[i].pending_state.is_some() {
                     break; // a ChangeState stops the remaining controllers of this tick
                 }
             }
@@ -1092,6 +1122,10 @@ impl Sim {
                 if let Some(h) = self.chars[a].hitdef.as_mut() {
                     h.already_hit = true;
                 }
+                // A successful hit registers the defender as a target.
+                if !self.chars[a].targets.contains(&d) && self.chars[a].targets.len() < 8 {
+                    self.chars[a].targets.push(d);
+                }
                 // Guard: a guarding defender facing the attacker blocks the hit.
                 if self.chars[d].guarding && self.chars[d].facing * facing < 0.0 {
                     self.chars[a].hitpause = 2;
@@ -1129,4 +1163,121 @@ impl Sim {
             }
         }
     }
+}
+
+/// Applies a `Target*` controller: triggers are already checked. Targets are
+/// stored as indices into `chars`; `id` filters by 1-based player number.
+fn run_target_controller(
+    ctrl: &CompiledController,
+    chars: &mut [CharState],
+    i: usize,
+) -> Result<ExecResult, EvalError> {
+    let id = param_i32(ctrl, "id", &chars[i])?;
+    let matches = |t: usize| match id {
+        Some(id) => t as i32 + 1 == id,
+        None => true,
+    };
+    match ctrl.name.as_str() {
+        "targetadd" => {
+            let pid = param_i32(ctrl, "playerid", &chars[i])?.unwrap_or(0);
+            if pid > 0 {
+                let idx = (pid - 1) as usize;
+                if idx < chars.len() && idx != i && !chars[i].targets.contains(&idx) {
+                    chars[i].targets.push(idx);
+                }
+            }
+        }
+        "targetdrop" => {
+            let exclude = param_i32(ctrl, "excludeid", &chars[i])?;
+            let list = &mut chars[i].targets;
+            if let Some(ex) = exclude {
+                list.retain(|&t| t as i32 + 1 == ex);
+            } else {
+                list.clear();
+            }
+        }
+        _ => {
+            let targets: Vec<usize> = chars[i]
+                .targets
+                .iter()
+                .copied()
+                .filter(|&t| t < chars.len() && matches(t))
+                .collect();
+            match ctrl.name.as_str() {
+                "targetlifeadd" => {
+                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    for t in targets {
+                        chars[t].life = chars[t].life.wrapping_add(v);
+                    }
+                }
+                "targetpoweradd" => {
+                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    for t in targets {
+                        chars[t].power = chars[t].power.wrapping_add(v);
+                    }
+                }
+                "targetdizzypointsadd" => {
+                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    for t in targets {
+                        chars[t].dizzy_points = chars[t].dizzy_points.wrapping_add(v);
+                    }
+                }
+                "targetguardpointsadd" => {
+                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    for t in targets {
+                        chars[t].guard_points = chars[t].guard_points.wrapping_add(v);
+                    }
+                }
+                "targetredlifeadd" => {
+                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    for t in targets {
+                        chars[t].red_life = chars[t].red_life.wrapping_add(v);
+                    }
+                }
+                "targetscoreadd" => {
+                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    for t in targets {
+                        chars[t].score = chars[t].score.wrapping_add(v);
+                    }
+                }
+                "targetveladd" => {
+                    let x = param_f32(ctrl, "x", &chars[i])?.unwrap_or(0.0);
+                    let y = param_f32(ctrl, "y", &chars[i])?.unwrap_or(0.0);
+                    for t in targets {
+                        chars[t].vel[0] += x;
+                        chars[t].vel[1] += y;
+                    }
+                }
+                "targetvelset" => {
+                    let x = param_f32(ctrl, "x", &chars[i])?;
+                    let y = param_f32(ctrl, "y", &chars[i])?;
+                    for t in targets {
+                        let ch = &mut chars[t];
+                        ch.vel[0] = x.unwrap_or(ch.vel[0]);
+                        ch.vel[1] = y.unwrap_or(ch.vel[1]);
+                    }
+                }
+                "targetstate" => {
+                    if let Some(v) = param_i32(ctrl, "value", &chars[i])? {
+                        for t in targets {
+                            let ch = &mut chars[t];
+                            ch.state.prev_no = ch.state.no;
+                            ch.state.no = v;
+                            ch.state.time = 0;
+                            ch.anim_time = 0;
+                        }
+                    }
+                }
+                "targetfacing" => {
+                    if let Some(v) = param_i32(ctrl, "value", &chars[i])? {
+                        for t in targets {
+                            chars[t].facing = v as f32;
+                        }
+                    }
+                }
+                _ => return Ok(ExecResult::Unsupported),
+            }
+        }
+    }
+    Ok(ExecResult::Executed)
 }

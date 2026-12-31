@@ -621,6 +621,53 @@ trigger1 = 1
 }
 
 #[test]
+fn target_controllers_affect_the_target_list() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, add]
+type = TargetAdd
+playerid = 2
+trigger1 = 1
+[State 1, life]
+type = TargetLifeAdd
+id = 2
+value = -30
+trigger1 = 1
+[State 1, vel]
+type = TargetVelAdd
+x = 5
+y = -2
+trigger1 = 1
+[State 1, pow]
+type = TargetPowerAdd
+value = 100
+trigger1 = 1
+[State 1, st]
+type = TargetState
+value = 5000
+trigger1 = 1
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut a = CharState::default();
+    a.state.no = 1;
+    let ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ia].targets, vec![ib]);
+    assert_eq!(sim.chars[ib].life, 70);
+    assert_eq!(sim.chars[ib].vel, [5.0, -2.0]);
+    assert_eq!(sim.chars[ib].power, 100);
+    assert_eq!(sim.chars[ib].state.no, 5000);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
