@@ -145,6 +145,8 @@ pub struct CharState {
     /// Indices of the targets this character owns (filled on a successful hit
     /// and by `TargetAdd`).
     pub targets: Vec<usize>,
+    /// Seed of the per-character PRNG used by `VarRandom`.
+    pub var_seed: i32,
 }
 
 impl Default for CharState {
@@ -184,6 +186,7 @@ impl Default for CharState {
             push_enabled: true,
             screen_bound: true,
             targets: Vec::new(),
+            var_seed: 1,
         }
     }
 }
@@ -358,6 +361,7 @@ impl GameState {
             for t in &c.targets {
                 bytes.extend_from_slice(&(*t as u32).to_le_bytes());
             }
+            bytes.extend_from_slice(&c.var_seed.to_le_bytes());
         }
         fnv1a32(&bytes)
     }

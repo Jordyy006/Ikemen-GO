@@ -137,9 +137,10 @@ fn scripted_match_runs_ticks_and_switches_states() {
     assert_eq!(sim.chars[idx].vars[0], 1);
     assert_eq!(sim.chars[idx].state.time, 1);
 
-    // Tick 8: VelSet at time = 1.
+    // Tick 8: VelSet at time = 1, then standing friction (0.85) applies.
     sim.tick().unwrap();
-    assert_eq!(sim.chars[idx].vel, [2.0, 0.0]);
+    assert!((sim.chars[idx].vel[0] - 1.7).abs() < 1e-4);
+    assert_eq!(sim.chars[idx].vel[1], 0.0);
 
     // Tick 9: VarSet at time = 2 uses var(0) + time.
     sim.tick().unwrap();
@@ -662,7 +663,9 @@ trigger1 = 1
     sim.tick().unwrap();
     assert_eq!(sim.chars[ia].targets, vec![ib]);
     assert_eq!(sim.chars[ib].life, 70);
-    assert_eq!(sim.chars[ib].vel, [5.0, -2.0]);
+    // Standing friction (0.85) is applied after the target velocity add.
+    assert!((sim.chars[ib].vel[0] - 4.25).abs() < 1e-4);
+    assert_eq!(sim.chars[ib].vel[1], -2.0);
     assert_eq!(sim.chars[ib].power, 100);
     assert_eq!(sim.chars[ib].state.no, 5000);
 }
@@ -771,6 +774,55 @@ fn snapshot_carries_the_rng_seed() {
     assert_ne!(sim.rng.seed(), seed);
     sim.restore(&snap);
     assert_eq!(sim.rng.seed(), seed);
+}
+
+#[test]
+fn standing_friction_slows_horizontal_velocity() {
+    let cns = "\
+[Statedef 1]
+type = S
+physics = S
+[State 1, set]
+type = VelSet
+x = 4
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[idx].pos[0], 4.0);
+    assert!((sim.chars[idx].vel[0] - 3.4).abs() < 1e-4);
+
+    // Friction repeats each tick until the speed falls under 1 and is zeroed.
+    for _ in 0..9 {
+        sim.tick().unwrap();
+    }
+    assert_eq!(sim.chars[idx].vel[0], 0.0);
+}
+
+#[test]
+fn var_random_sets_var_within_range() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, r]
+type = VarRandom
+v = 4
+range = 10
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    let v = sim.chars[idx].vars[4];
+    assert!((0..10).contains(&v), "var random out of range: {v}");
 }
 
 #[test]

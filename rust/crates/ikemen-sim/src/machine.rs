@@ -60,7 +60,7 @@ pub struct StateTable {
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 62] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 63] = [
     "changestate",
     "varset",
     "varadd",
@@ -123,6 +123,7 @@ pub const SUPPORTED_CONTROLLERS: [&str; 62] = [
     "targetguardpointsadd",
     "targetredlifeadd",
     "targetscoreadd",
+    "varrandom",
 ];
 
 /// Parameters pre-compiled for each implemented controller. Returns `None`
@@ -158,6 +159,7 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         | "targetstate"
         | "targetfacing" => &["id", "value"],
         "targetveladd" | "targetvelset" => &["id", "x", "y"],
+        "varrandom" => &["v", "range"],
         _ => return None,
     })
 }
@@ -637,6 +639,19 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "depth" => Ok(ExecResult::Executed), // z-depth is not modelled in the 2D loop yet
+        "varrandom" => {
+            let v = param_i32(ctrl, "v", ch)?.unwrap_or(0);
+            let range = param_i32(ctrl, "range", ch)?.unwrap_or(1).max(1);
+            let mut rng = ikemen_core::Rng::new(ch.var_seed);
+            let r = rng.rand(0, range - 1);
+            ch.var_seed = rng.seed();
+            if let Ok(i) = usize::try_from(v) {
+                if let Some(slot) = ch.vars.get_mut(i) {
+                    *slot = r;
+                }
+            }
+            Ok(ExecResult::Executed)
+        }
         _ => Ok(ExecResult::Unsupported),
     }
 }
@@ -1107,6 +1122,18 @@ impl Sim {
             if ch.state.physics == StateType::A && ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
                 ch.pos[1] = 0.0;
                 ch.vel[1] = 0.0;
+            }
+            // Friction from `Char.posUpdate`: standing 0.85 (zero below 1),
+            // crouching 0.82.
+            match ch.state.physics {
+                StateType::S => {
+                    ch.vel[0] *= 0.85;
+                    if ch.vel[0].abs() < 1.0 {
+                        ch.vel[0] = 0.0;
+                    }
+                }
+                StateType::C => ch.vel[0] *= 0.82,
+                _ => {}
             }
         }
     }
