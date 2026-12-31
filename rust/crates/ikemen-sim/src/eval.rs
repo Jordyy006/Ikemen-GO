@@ -88,6 +88,7 @@ pub(crate) fn eval_ident(name: &str, ch: &CharState) -> Result<Value, EvalError>
         "facing" => Value::Float(ch.facing),
         "anim" => Value::Int(ch.anim_no),
         "animtime" => Value::Int(ch.anim_remaining),
+        "animelem" => Value::Int(ch.anim_elem),
         "velx" => Value::Float(ch.vel[0]),
         "vely" => Value::Float(ch.vel[1]),
         "posx" => Value::Float(ch.pos[0]),
@@ -289,6 +290,13 @@ pub(crate) fn apply_call(name: &str, args: &[Value], ch: &CharState) -> Result<V
             } else {
                 args[2].clone()
             })
+        }
+        "command" => {
+            let Some(Value::Str(wanted)) = args.first() else {
+                return Err(EvalError::WrongArity(name.to_string()));
+            };
+            let hit = ch.commands.iter().any(|c| c.eq_ignore_ascii_case(wanted));
+            Ok(Value::Int(i32::from(hit)))
         }
         _ => Err(EvalError::UnknownFunction(name.to_string())),
     }

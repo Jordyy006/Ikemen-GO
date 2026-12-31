@@ -456,9 +456,8 @@ fn read_action(
     (Some(no), Some(a), err)
 }
 
-/// Returns the animation frame displayed at `time` (`animtime`), honoring the
-/// loop (`loopstart`/`totaltime`/`looptime`) computed by `read_animation`.
-pub fn frame_at(anim: &Animation, time: i32) -> Option<&AnimFrame> {
+/// Index of the animation frame displayed at `time`, honoring the loop.
+pub fn frame_index_at(anim: &Animation, time: i32) -> Option<usize> {
     if anim.frames.is_empty() {
         return None;
     }
@@ -467,14 +466,20 @@ pub fn frame_at(anim: &Animation, time: i32) -> Option<&AnimFrame> {
         t = anim.prelooptime + (t - anim.prelooptime) % anim.looptime;
     }
     let mut acc: i32 = 0;
-    for f in &anim.frames {
+    for (idx, f) in anim.frames.iter().enumerate() {
         let dur = if f.time < 0 { i32::MAX / 2 } else { f.time };
         if t < acc.saturating_add(dur) {
-            return Some(f);
+            return Some(idx);
         }
         acc = acc.saturating_add(dur);
     }
-    anim.frames.last()
+    Some(anim.frames.len() - 1)
+}
+
+/// Returns the animation frame displayed at `time` (`animtime`), honoring the
+/// loop (`loopstart`/`totaltime`/`looptime`) computed by `read_animation`.
+pub fn frame_at(anim: &Animation, time: i32) -> Option<&AnimFrame> {
+    frame_index_at(anim, time).map(|idx| &anim.frames[idx])
 }
 
 /// A table of actions keyed by action number (`AnimationTable`).

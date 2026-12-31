@@ -99,6 +99,12 @@ pub struct CharState {
     pub power: i32,
     pub anim_no: i32,
     pub anim_time: i32,
+    /// 1-based index of the current animation frame (`animelem`).
+    pub anim_elem: i32,
+    /// Command names triggered this tick (`command = "name"`).
+    pub commands: Vec<String>,
+    /// Per-character vertical acceleration (`yaccel`, 0.44 by default).
+    pub gravity: f32,
     pub ctrl: bool,
     /// `var(n)` values.
     pub vars: Vec<i32>,
@@ -161,6 +167,9 @@ impl Default for CharState {
             power: 0,
             anim_no: 0,
             anim_time: 0,
+            anim_elem: 0,
+            commands: Vec::new(),
+            gravity: 0.44,
             ctrl: true,
             vars: vec![0; DEFAULT_VAR_COUNT],
             fvars: vec![0.0; DEFAULT_FVAR_COUNT],
@@ -300,6 +309,13 @@ impl GameState {
             bytes.extend_from_slice(&c.power.to_le_bytes());
             bytes.extend_from_slice(&c.anim_no.to_le_bytes());
             bytes.extend_from_slice(&c.anim_time.to_le_bytes());
+            bytes.extend_from_slice(&c.anim_elem.to_le_bytes());
+            bytes.extend_from_slice(&c.gravity.to_bits().to_le_bytes());
+            bytes.extend_from_slice(&(c.commands.len() as u32).to_le_bytes());
+            for cmd in &c.commands {
+                bytes.extend_from_slice(&(cmd.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(cmd.as_bytes());
+            }
             bytes.push(u8::from(c.ctrl));
             bytes.extend_from_slice(&(c.vars.len() as u32).to_le_bytes());
             for v in &c.vars {

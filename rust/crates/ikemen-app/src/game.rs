@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use ikemen_content::{LoadedChar, Stage};
+use ikemen_input::{CommandBuffer, CommandDef, PadState};
 use ikemen_render::Canvas;
 use ikemen_sff::Sff;
 use ikemen_sim::machine::{Sim, StateTable};
@@ -28,6 +29,8 @@ pub struct Game {
     sim: Sim,
     sffs: Vec<Option<Sff>>,
     stage: Option<Stage>,
+    commands: Vec<CommandDef>,
+    command_buffer: CommandBuffer,
     pub canvas: Canvas,
 }
 
@@ -46,7 +49,11 @@ impl Game {
 
         let mut sim = Sim::new(StateTable::default());
         let mut sffs = Vec::new();
+        let mut commands = Vec::new();
         for (i, loaded) in [p1, p2].into_iter().enumerate() {
+            if i == 0 {
+                commands = loaded.commands.clone();
+            }
             let table = StateTable::from_cns(&loaded.cns).map_err(|e| format!("cns: {e:?}"))?;
             let x = if i == 0 { -70.0 } else { 70.0 };
             let mut ch = CharState {
@@ -64,6 +71,8 @@ impl Game {
             sim,
             sffs,
             stage,
+            commands,
+            command_buffer: CommandBuffer::new(60),
             canvas: Canvas::new(WIDTH, HEIGHT),
         })
     }
@@ -77,6 +86,27 @@ impl Game {
                 ch.vel = [0.0, 0.0];
                 ch.ctrl = true;
             }
+        }
+        // Feed the command buffer with this frame's pad and expose the
+        // matching command names to the triggers (`command = "..."`).
+        let pad = PadState {
+            left: input.left,
+            right: input.right,
+            up: false,
+            down: false,
+            a: input.attack,
+            b: false,
+            c: false,
+        };
+        self.command_buffer.push(pad);
+        let hits: Vec<String> = self
+            .commands
+            .iter()
+            .filter(|c| self.command_buffer.matches(c))
+            .map(|c| c.name.clone())
+            .collect();
+        if let Some(p1) = self.sim.chars.first_mut() {
+            p1.commands = hits;
         }
         if let Some(p1) = self.sim.chars.first_mut() {
             // Temporary direct control until the command system is wired.

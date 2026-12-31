@@ -856,6 +856,37 @@ trigger1 = p2stateno = 300
 }
 
 #[test]
+fn command_and_animelem_triggers() {
+    let cns = "\
+[Statedef 1]
+physics = N
+anim = 0
+[State 1, cmd]
+type = VarSet
+v = 0
+value = 1
+trigger1 = command = \"kick\"
+[State 1, elem]
+type = VarSet
+v = 1
+value = 1
+trigger1 = animelem = 1
+";
+    let table = compiled(cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    ch.commands = vec!["kick".to_string()];
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[idx].vars[0], 1);
+    assert_eq!(sim.chars[idx].vars[1], 1);
+    assert_eq!(sim.chars[idx].anim_elem, 1);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
@@ -985,7 +1016,7 @@ fn review_char(facing: f32, life: i32) -> CharState {
 #[test]
 fn unported_triggers_are_false_and_reported() {
     let mut sim = review_sim(
-        "[State 0, a]\ntype = LifeAdd\nvalue = 1\ntrigger1 = command = \"x\"\ntrigger2 = statetype = S\ntrigger2 = time = [0, 1]\n",
+        "[State 0, a]\ntype = LifeAdd\nvalue = 1\ntrigger1 = numexplod > 0\ntrigger2 = statetype = S\ntrigger2 = time = [0, 1]\n",
     );
     sim.add_char(review_char(1.0, 100));
     for _ in 0..3 {

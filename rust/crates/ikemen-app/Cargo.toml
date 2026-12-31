@@ -12,6 +12,7 @@ all = "warn"
 [dependencies]
 ikemen-air = { path = "../ikemen-air" }
 ikemen-content = { path = "../ikemen-content" }
+ikemen-input = { path = "../ikemen-input" }
 ikemen-sff = { path = "../ikemen-sff" }
 ikemen-sim = { path = "../ikemen-sim" }
 ikemen-state = { path = "../ikemen-state" }

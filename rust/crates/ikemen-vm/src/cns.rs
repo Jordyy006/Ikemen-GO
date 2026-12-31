@@ -316,7 +316,57 @@ fn normalize_trigger_names(src: &str) -> String {
     ] {
         s = s.replace(from, to);
     }
-    s
+    rewrite_command_compares(&s)
+}
+
+/// `command = "name"` / `command != "name"` become `command("name")` calls so
+/// the evaluator can check the active command names.
+fn rewrite_command_compares(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let bytes = src.as_bytes();
+    let lower = src.to_ascii_lowercase();
+    let lbytes = lower.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if lbytes[i..].starts_with(b"command") {
+            let prev_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let mut j = i + 7;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            let mut negated = false;
+            if prev_ok && j < bytes.len() && bytes[j] == b'!' {
+                negated = true;
+                j += 1;
+            }
+            if prev_ok && j < bytes.len() && bytes[j] == b'=' {
+                j += 1;
+                while j < bytes.len() && bytes[j] == b' ' {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'"' {
+                    if let Some(rel) = src[j + 1..].find('"') {
+                        let end = j + 1 + rel;
+                        if negated {
+                            out.push_str("!command(\"");
+                        } else {
+                            out.push_str("command(\"");
+                        }
+                        out.push_str(&src[j + 1..end]);
+                        out.push_str("\")");
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let Some(ch) = src[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 /// Parses `triggerall` / `triggerN` (`parseTriggerNumber`).

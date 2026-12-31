@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ikemen_air::{frame_at, AnimFrame, AnimationTable};
+use ikemen_air::{frame_at, frame_index_at, AnimFrame, AnimationTable};
 use ikemen_state::{CharState, GameState, HitDefRun, RoundState};
 use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
@@ -1008,6 +1008,11 @@ impl Sim {
             for (n, ctrl) in state.controllers.iter().enumerate() {
                 // `persistent`, as in `StateBlock.Run`: counted before triggers.
                 let remaining = anim_remaining(self.anims_for(i), &self.chars[i]);
+                let elem = self
+                    .anims_for(i)
+                    .get(self.chars[i].anim_no)
+                    .and_then(|a| frame_index_at(a, self.chars[i].anim_time))
+                    .map_or(0, |x| x as i32 + 1);
                 {
                     let ch = &mut self.chars[i];
                     if ch.state.ps[n] != i32::MAX {
@@ -1017,6 +1022,7 @@ impl Sim {
                         continue;
                     }
                     ch.anim_remaining = remaining;
+                    ch.anim_elem = elem;
                 }
                 let enemy = if i == 0 {
                     self.chars.get(1)
@@ -1092,8 +1098,12 @@ impl Sim {
     }
 
     fn apply_physics(&mut self) {
-        let gravity = self.gravity;
         for ch in &mut self.chars {
+            let gravity = if ch.gravity > 0.0 {
+                ch.gravity
+            } else {
+                self.gravity
+            };
             if ch.hitpause > 0 {
                 continue; // frozen while hitpaused
             }

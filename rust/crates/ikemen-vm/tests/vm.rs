@@ -171,10 +171,9 @@ fn parses_cns_statedefs_and_controllers() {
     assert_eq!(c.triggers[2].number, 2);
     assert_eq!(
         c.triggers[1].expr,
-        Expr::Binary {
-            op: BinOp::Eq,
-            left: Box::new(Expr::Ident("command".into())),
-            right: Box::new(Expr::Str("holdfwd".into())),
+        Expr::Call {
+            name: "command".into(),
+            args: vec![Expr::Str("holdfwd".into())],
         }
     );
 
