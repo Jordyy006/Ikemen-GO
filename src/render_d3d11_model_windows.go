@@ -554,10 +554,12 @@ func (r *Renderer_D3D11) initModelPipeline() {
 		}
 		return unsafe.Pointer(obj)
 	}
-	// GL default front face is CCW; D3D's FrontCounterClockwise maps to it.
-	r.rastCullNone = newRaster(3, 1)   // CULL_NONE
-	r.rastCullBackCC = newRaster(2, 1) // CULL_BACK, front = CCW
-	r.rastCullBackCW = newRaster(2, 0) // CULL_BACK, front = CW (inverted winding)
+	// D3D's viewport flips Y relative to GL, so a triangle that is
+	// counter-clockwise in GL clip space is clockwise in D3D screen space:
+	// GL's default CCW front maps to FrontCounterClockwise = 0.
+	r.rastCullNone = newRaster(3, 0)   // CULL_NONE
+	r.rastCullBackCC = newRaster(2, 0) // GL CCW front (D3D CW)
+	r.rastCullBackCW = newRaster(2, 1) // GL CW front (inverted winding)
 
 	r.modelReady = true
 	LogMessage("[D3D11] 3D model pipeline enabled (no shadows/IBL yet)")
@@ -1189,6 +1191,15 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 	syscall.SyscallN(r.ctx.Vtbl.IASetIndexBuffer, ctx, uintptr(ib), uintptr(42) /*DXGI_FORMAT_R32_UINT*/, 0)
 	syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(d3d11TopologyFor(mode)))
 	syscall.SyscallN(r.ctx.Vtbl.DrawIndexed, ctx, uintptr(uint32(count)), uintptr(uint32(offset/4)), 0)
+
+	r.modelDrawCount++
+	if r.modelDrawCount <= 3 || r.modelDrawCount%120 == 0 {
+		LogMessage("[D3D11] model draw #%d count=%d offset=%d buf=%d flags=(tex=%.0f nmap=%.0f unlit=%.0f alpha=%.0f) misc=(%.2f,%.2f) light0=(%.2f,%.2f,%.2f)",
+			r.modelDrawCount, count, offset, r.modelActiveBuf,
+			r.modelCBData.Flags[0], r.modelCBData.Flags[1], r.modelCBData.Flags2[0], r.modelCBData.Flags[1],
+			r.modelCBData.Misc[0], r.modelCBData.Misc[1],
+			r.modelCBData.Lights[0][1][0], r.modelCBData.Lights[0][1][1], r.modelCBData.Lights[0][1][2])
+	}
 
 	// The sprite pipeline cache is stale now (different shaders/layout/CB/textures).
 	r.invalidateBindings()
