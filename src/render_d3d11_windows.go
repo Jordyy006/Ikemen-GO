@@ -633,6 +633,7 @@ type d3dBound struct {
 	samp     [8]unsafe.Pointer
 	rast     unsafe.Pointer
 	blend    unsafe.Pointer
+	dss      unsafe.Pointer
 	vb, ib   unsafe.Pointer
 	topology uint32
 }
@@ -707,6 +708,38 @@ type Renderer_D3D11 struct {
 	stagingW   int32
 	stagingH   int32
 	clearColor [4]float32
+
+	// 3D model pipeline (glTF): see render_d3d11_model_windows.go
+	modelReady     bool
+	modelVS        unsafe.Pointer
+	modelPS        unsafe.Pointer
+	modelLayout    unsafe.Pointer
+	modelCB        unsafe.Pointer
+	modelCBData    d3dModelCB
+	modelCBDirty   bool
+	modelDepthTex  unsafe.Pointer
+	modelDSV       unsafe.Pointer
+	modelDepthW    int32
+	modelDepthH    int32
+	modelVB        [2]unsafe.Pointer
+	modelVBCap     [2]int
+	modelVBData    [2][]byte
+	modelIB        [2]unsafe.Pointer
+	modelIBCap     [2]int
+	modelActiveBuf uint32
+	modelPackedVB  unsafe.Pointer
+	modelPackedCap int
+	modelTexVS     [2]*Texture_D3D11
+	modelTexPS     [5]*Texture_D3D11
+	dssOff         unsafe.Pointer
+	dssOnWrite     unsafe.Pointer
+	dssOnNoWrite   unsafe.Pointer
+	rastCullNone   unsafe.Pointer
+	rastCullBackCW unsafe.Pointer
+	rastCullBackCC unsafe.Pointer
+	modelDSS       unsafe.Pointer
+	modelRaster    unsafe.Pointer
+	modelInPass    bool
 }
 
 func newD3D11Renderers() (Renderer, FontRenderer) {
@@ -847,6 +880,9 @@ func (r *Renderer_D3D11) Init() {
 	r.rasterSc = r.createRasterizer(true)
 	r.needClear = true
 	r.topology = d3dPrimitiveTopologyTriangleStrip
+
+	// 3D model pipeline (optional: a compile failure leaves models disabled).
+	r.initModelPipeline()
 }
 
 func windowsBytePtr(s string) (*byte, error) {
@@ -950,6 +986,7 @@ func (r *Renderer_D3D11) Close() {
 	d3dRelease(r.ib)
 	d3dRelease(r.rasterSc)
 	d3dRelease(r.rasterNoSc)
+	r.releaseModelPipeline()
 	for _, b := range r.blendCache {
 		d3dRelease(b)
 	}
@@ -1055,6 +1092,7 @@ func (r *Renderer_D3D11) recreateRT(width, height int32) {
 		syscall.SyscallN(r.ctx.Vtbl.ClearRenderTargetView, r.ctxPtr(), uintptr(r.rtRTV), uintptr(unsafe.Pointer(&black[0])))
 	}
 	r.rtW, r.rtH = width, height
+	r.createModelDepth(width, height)
 }
 
 func (r *Renderer_D3D11) BeginFrame(clearColor bool) {
@@ -1093,7 +1131,11 @@ func (r *Renderer_D3D11) BeginFrame(clearColor bool) {
 		}
 		return
 	}
-	syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, r.ctxPtr(), 1, uintptr(unsafe.Pointer(&r.rtRTV)), 0)
+	var rtDSV uintptr
+	if r.modelDSV != nil {
+		rtDSV = uintptr(r.modelDSV)
+	}
+	syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, r.ctxPtr(), 1, uintptr(unsafe.Pointer(&r.rtRTV)), rtDSV)
 	vp := d3dViewport{
 		TopLeftX: float32(sys.scrrect[0]), TopLeftY: float32(sys.scrrect[1]),
 		Width: float32(gw), Height: float32(gh),
@@ -1335,7 +1377,7 @@ func (r *Renderer_D3D11) snapshotBack() {
 	syscall.SyscallN(r.ctx.Vtbl.CopyResource, r.ctxPtr(), uintptr(r.snap), uintptr(r.backTex))
 }
 
-func (r *Renderer_D3D11) IsModelEnabled() bool  { return false }
+func (r *Renderer_D3D11) IsModelEnabled() bool  { return r.modelReady }
 func (r *Renderer_D3D11) IsShadowEnabled() bool { return false } // --- Custom shaders: unsupported in v1 (GLSL), fall back to default ---
 
 var d3d11CustomShaderWarned = map[string]bool{}
@@ -1431,28 +1473,17 @@ func (r *Renderer_D3D11) DisableBlending() {
 	r.blendSet = true
 }
 
-// --- Model/Shadow/Cubemap: unsupported (disabled) ---
+// --- Shadow/Cubemap: unsupported (disabled) ---
 
 func (r *Renderer_D3D11) prepareShadowMapPipeline(bufferIndex uint32) {}
 func (r *Renderer_D3D11) setShadowMapPipeline(doubleSided, invertFrontFace, useUV, useNormal, useTangent, useVertColor, useJoint0, useJoint1 bool, numVertices, vertAttrOffset uint32) {
 }
-func (r *Renderer_D3D11) ReleaseShadowPipeline()                                    {}
-func (r *Renderer_D3D11) prepareModelPipeline(bufferIndex uint32, env *Environment) {}
-func (r *Renderer_D3D11) SetModelPipeline(eq BlendEquation, src, dst BlendFunc, depthTest, depthMask, doubleSided, invertFrontFace, useUV, useNormal, useTangent, useVertColor, useJoint0, useJoint1, useOutlineAttribute bool, numVertices, vertAttrOffset uint32) {
-}
-func (r *Renderer_D3D11) SetMeshOutlinePipeline(invertFrontFace bool, meshOutline float32) {}
-func (r *Renderer_D3D11) ReleaseModelPipeline()                                            {}
-func (r *Renderer_D3D11) RenderCubeMap(envTexture Texture, cubeTexture Texture)            {}
+func (r *Renderer_D3D11) ReleaseShadowPipeline()                                {}
+func (r *Renderer_D3D11) RenderCubeMap(envTexture Texture, cubeTexture Texture) {}
 func (r *Renderer_D3D11) RenderFilteredCubeMap(distribution int32, cubeTexture Texture, filteredTexture Texture, mipmapLevel, sampleCount int32, roughness float32) {
 }
 func (r *Renderer_D3D11) RenderLUT(distribution int32, cubeTexture Texture, lutTexture Texture, sampleCount int32) {
 }
-func (r *Renderer_D3D11) SetModelUniformI(name string, val int)                   {}
-func (r *Renderer_D3D11) SetModelUniformF(name string, values ...float32)         {}
-func (r *Renderer_D3D11) SetModelUniformFv(name string, values []float32)         {}
-func (r *Renderer_D3D11) SetModelUniformMatrix(name string, value []float32)      {}
-func (r *Renderer_D3D11) SetModelUniformMatrix3(name string, value []float32)     {}
-func (r *Renderer_D3D11) SetModelTexture(name string, t Texture)                  {}
 func (r *Renderer_D3D11) SetShadowMapUniformI(name string, val int)               {}
 func (r *Renderer_D3D11) SetShadowMapUniformF(name string, values ...float32)     {}
 func (r *Renderer_D3D11) SetShadowMapUniformFv(name string, values []float32)     {}
@@ -1755,41 +1786,6 @@ func (r *Renderer_D3D11) SetVertexData(values ...float32) {
 	r.vertexCount = len(values)
 }
 
-func (r *Renderer_D3D11) SetModelVertexData(bufferIndex uint32, values []byte) {}
-
-func (r *Renderer_D3D11) SetModelIndexData(bufferIndex uint32, values ...uint32) {
-	if len(values) == 0 {
-		r.indexCount = 0
-		return
-	}
-	need := len(values) * 4
-	if r.ib == nil || need > r.ibCap {
-		d3dRelease(r.ib)
-		capSize := r.ibCap * 2
-		if capSize < need {
-			capSize = need
-		}
-		if capSize < 64*1024 {
-			capSize = 64 * 1024
-		}
-		r.ib = r.createBuffer(uint32(capSize), d3dUsageDynamic, d3dBindIndexBuffer, d3dCPUAccessWrite)
-		if r.ib == nil {
-			return
-		}
-		r.ibCap = capSize
-	}
-	var mapped d3dMappedSubresource
-	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.ib), 0,
-		uintptr(d3dMapWriteDiscard), 0, uintptr(unsafe.Pointer(&mapped)))
-	if !hrOK(hr) || mapped.PData == 0 {
-		return
-	}
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(mapped.PData)), need)
-	copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&values[0])), need))
-	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.ib), 0)
-	r.indexCount = len(values)
-}
-
 func (r *Renderer_D3D11) uploadCB() {
 	if !r.cbDirty || r.cb == nil {
 		return
@@ -1855,6 +1851,11 @@ func (r *Renderer_D3D11) bindCommon() {
 		syscall.SyscallN(r.ctx.Vtbl.OMSetBlendState, ctx, uintptr(bs), 0, 0xFFFFFFFF)
 		r.bound.blend = bs
 	}
+	// The 2D sprite pass never uses depth (the depth buffer is for models).
+	if r.dssOff != nil && r.bound.dss != r.dssOff {
+		syscall.SyscallN(r.ctx.Vtbl.OMSetDepthStencilState, ctx, uintptr(r.dssOff), 0)
+		r.bound.dss = r.dssOff
+	}
 }
 
 func (r *Renderer_D3D11) bindGeometry(topology uint32) {
@@ -1881,6 +1882,10 @@ func (r *Renderer_D3D11) RenderQuad() {
 }
 
 func (r *Renderer_D3D11) RenderElements(mode PrimitiveMode, count, offset int) {
+	if r.modelInPass {
+		r.drawModelElements(mode, count, offset)
+		return
+	}
 	if r.vb == nil || r.ib == nil || count <= 0 {
 		return
 	}

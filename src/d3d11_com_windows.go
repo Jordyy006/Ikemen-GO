@@ -499,6 +499,24 @@ type d3dSRVDesc struct {
 	}
 }
 
+type d3dDepthStencilOpDesc struct {
+	StencilFailOp      uint32
+	StencilDepthFailOp uint32
+	StencilPassOp      uint32
+	StencilFunc        uint32
+}
+
+type d3dDepthStencilDesc struct {
+	DepthEnable      uint32
+	DepthWriteMask   uint32
+	DepthFunc        uint32
+	StencilEnable    uint32
+	StencilReadMask  uint8
+	StencilWriteMask uint8
+	FrontFace        d3dDepthStencilOpDesc
+	BackFace         d3dDepthStencilOpDesc
+}
+
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -511,6 +529,7 @@ const (
 	dxgiFormatR32Float          = 41
 	dxgiFormatR16G16B16A16Float = 10
 	dxgiFormatR32G32B32A32Float = 2
+	dxgiFormatD32Float          = 40
 )
 
 const (
@@ -525,6 +544,7 @@ const (
 	d3dBindConstantBuffer = 0x4
 	d3dBindShaderResource = 0x8
 	d3dBindRenderTarget   = 0x20
+	d3dBindDepthStencil   = 0x40
 )
 
 const (
