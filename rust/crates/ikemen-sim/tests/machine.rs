@@ -536,6 +536,91 @@ fn rollback_restore_and_replay_matches_uninterrupted_run() {
 }
 
 #[test]
+fn state_gauges_and_flags_controllers_execute() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, a]
+type = StateTypeSet
+statetype = A
+movetype = H
+physics = A
+trigger1 = 1
+[State 1, b]
+type = SprPriority
+value = 2
+trigger1 = 1
+[State 1, c]
+type = RedLifeAdd
+value = 50
+trigger1 = 1
+[State 1, d]
+type = GuardPointsAdd
+value = 10
+trigger1 = 1
+[State 1, e]
+type = DizzyPointsSet
+value = 33
+trigger1 = 1
+[State 1, f]
+type = HitAdd
+value = 2
+trigger1 = 1
+[State 1, g]
+type = ScoreAdd
+value = 100
+trigger1 = 1
+[State 1, h]
+type = AngleAdd
+value = 45
+trigger1 = 1
+[State 1, i]
+type = AttackMulSet
+value = 1.5
+trigger1 = 1
+[State 1, j]
+type = DefenceMulSet
+value = 0.5
+trigger1 = 1
+[State 1, k]
+type = Offset
+x = 4
+y = -2
+trigger1 = 1
+[State 1, l]
+type = PlayerPush
+value = 0
+trigger1 = 1
+[State 1, m]
+type = PosFreeze
+value = 1
+trigger1 = 1
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    let c = &sim.chars[idx];
+    assert_eq!(c.state.state_type, ikemen_vm::StateType::A);
+    assert_eq!(c.state.move_type, ikemen_vm::MoveType::H);
+    assert_eq!(c.state.physics, ikemen_vm::StateType::A);
+    assert_eq!(c.spr_priority, 2);
+    assert_eq!(c.red_life, 50);
+    assert_eq!(c.guard_points, 10);
+    assert_eq!(c.dizzy_points, 33);
+    assert_eq!(c.hit_count, 2);
+    assert_eq!(c.score, 100);
+    assert_eq!(c.angle, 45.0);
+    assert_eq!(c.attack_mult, 1.5);
+    assert_eq!(c.defence_mult, 0.5);
+    assert_eq!(c.offset, [4.0, -2.0]);
+    assert!(!c.push_enabled);
+    assert!(c.pos_freeze);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]

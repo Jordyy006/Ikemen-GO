@@ -108,6 +108,34 @@ pub struct CharState {
     pub hitpause: i32,
     /// Blocking flag (reduced guard: input/command buffer is not ported yet).
     pub guarding: bool,
+    /// `sprPriority`.
+    pub spr_priority: i32,
+    /// `redLife` (life drain preview).
+    pub red_life: i32,
+    /// `guardPoints` / `dizzyPoints` gauges.
+    pub guard_points: i32,
+    pub dizzy_points: i32,
+    /// `hitAdd` counter and `scoreAdd`.
+    pub hit_count: i32,
+    pub score: i32,
+    /// `angleSet`/`angleAdd`/`angleMul` sprite rotation in degrees.
+    pub angle: f32,
+    /// Extra draw offset (`offset`).
+    pub offset: [f32; 2],
+    /// Attack/defence multipliers (`attackMulSet`, `defenceMulSet`).
+    pub attack_dist: f32,
+    pub attack_mult: f32,
+    pub defence_mult: f32,
+    /// `groundLevelOffset`.
+    pub ground_level_offset: f32,
+    /// `hitFallSet` flag.
+    pub fall: bool,
+    /// `posFreeze`: when set, velocity is not applied.
+    pub pos_freeze: bool,
+    /// `playerPush` body push enabled.
+    pub push_enabled: bool,
+    /// `screenBound` camera constraint enabled.
+    pub screen_bound: bool,
 }
 
 impl Default for CharState {
@@ -130,6 +158,22 @@ impl Default for CharState {
             hitstun: 0,
             hitpause: 0,
             guarding: false,
+            spr_priority: 0,
+            red_life: 0,
+            guard_points: 0,
+            dizzy_points: 0,
+            hit_count: 0,
+            score: 0,
+            angle: 0.0,
+            offset: [0.0, 0.0],
+            attack_dist: 0.0,
+            attack_mult: 1.0,
+            defence_mult: 1.0,
+            ground_level_offset: 0.0,
+            fall: false,
+            pos_freeze: false,
+            push_enabled: true,
+            screen_bound: true,
         }
     }
 }
@@ -270,6 +314,33 @@ impl GameState {
             bytes.extend_from_slice(&c.hitstun.to_le_bytes());
             bytes.extend_from_slice(&c.hitpause.to_le_bytes());
             bytes.push(u8::from(c.guarding));
+            for v in [
+                c.spr_priority,
+                c.red_life,
+                c.guard_points,
+                c.dizzy_points,
+                c.hit_count,
+                c.score,
+            ] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            for v in [
+                c.angle,
+                c.offset[0],
+                c.offset[1],
+                c.attack_dist,
+                c.attack_mult,
+                c.defence_mult,
+                c.ground_level_offset,
+            ] {
+                bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+            bytes.extend_from_slice(&[
+                u8::from(c.fall),
+                u8::from(c.pos_freeze),
+                u8::from(c.push_enabled),
+                u8::from(c.screen_bound),
+            ]);
         }
         fnv1a32(&bytes)
     }

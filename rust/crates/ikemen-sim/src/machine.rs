@@ -42,6 +42,8 @@ pub struct CompiledController {
     pub triggers: Vec<CompiledTrigger>,
     /// Pre-compiled parameter expressions (only for implemented controllers).
     pub params: HashMap<String, Vec<Op>>,
+    /// Raw parameter strings (for controllers that take literal keywords).
+    pub raw_params: HashMap<String, String>,
     pub persistent: i32,
 }
 
@@ -58,7 +60,7 @@ pub struct StateTable {
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 23] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 50] = [
     "changestate",
     "varset",
     "varadd",
@@ -82,6 +84,33 @@ pub const SUPPORTED_CONTROLLERS: [&str; 23] = [
     "selfstate",
     "changeanim2",
     "varrangeset",
+    "posfreeze",
+    "statetypeset",
+    "sprpriority",
+    "redlifeadd",
+    "redlifeset",
+    "guardpointsadd",
+    "guardpointsset",
+    "dizzypointsadd",
+    "dizzypointsset",
+    "hitadd",
+    "scoreadd",
+    "angleset",
+    "angleadd",
+    "anglemul",
+    "attackdist",
+    "attackmulset",
+    "defencemulset",
+    "groundleveloffset",
+    "hitvelset",
+    "hitfallset",
+    "hitfallvel",
+    "movehitreset",
+    "assertspecial",
+    "playerpush",
+    "screenbound",
+    "offset",
+    "depth",
 ];
 
 /// Parameters pre-compiled for each implemented controller. Returns `None`
@@ -96,7 +125,16 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         "hitdef" => &["damage"],
         "changeanim" | "changeanim2" | "lifeset" | "powerset" => &["value"],
         "varrangeset" => &["value", "fvalue", "first", "last"],
-        "gravity" | "turn" | "null" => &[],
+        "gravity" | "turn" | "null" | "depth" | "hitfallvel" | "movehitreset" | "statetypeset" => {
+            &[]
+        }
+        "posfreeze" | "sprpriority" | "redlifeadd" | "redlifeset" | "guardpointsadd"
+        | "guardpointsset" | "dizzypointsadd" | "dizzypointsset" | "hitadd" | "scoreadd"
+        | "angleset" | "angleadd" | "anglemul" | "attackdist" | "attackmulset"
+        | "defencemulset" | "groundleveloffset" | "hitfallset" | "playerpush" | "screenbound"
+        | "assertspecial" => &["value"],
+        "hitvelset" => &["x", "y"],
+        "offset" => &["x", "y"],
         _ => return None,
     })
 }
@@ -146,6 +184,7 @@ impl StateTable {
                     name: ctrl.name.clone(),
                     triggers,
                     params,
+                    raw_params: ctrl.params.entries.clone(),
                     persistent: ctrl.persistent,
                 });
             }
@@ -405,7 +444,194 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             });
             Ok(ExecResult::Executed)
         }
+        "posfreeze" => {
+            ch.pos_freeze = param_i32(ctrl, "value", ch)?.unwrap_or(1) != 0;
+            Ok(ExecResult::Executed)
+        }
+        "statetypeset" => {
+            if let Some(v) = ctrl.raw_params.get("statetype") {
+                if let Some(t) = parse_state_type(v) {
+                    ch.state.change_state_type(t);
+                }
+            }
+            if let Some(v) = ctrl.raw_params.get("movetype") {
+                if let Some(m) = parse_move_type(v) {
+                    ch.state.change_move_type(m);
+                }
+            }
+            if let Some(v) = ctrl.raw_params.get("physics") {
+                if let Some(p) = parse_physics(v) {
+                    ch.state.physics = physics_to_state_type(p);
+                }
+            }
+            Ok(ExecResult::Executed)
+        }
+        "sprpriority" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.spr_priority = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "redlifeadd" => {
+            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            ch.red_life = ch.red_life.wrapping_add(v);
+            Ok(ExecResult::Executed)
+        }
+        "redlifeset" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.red_life = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "guardpointsadd" => {
+            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            ch.guard_points = ch.guard_points.wrapping_add(v);
+            Ok(ExecResult::Executed)
+        }
+        "guardpointsset" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.guard_points = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "dizzypointsadd" => {
+            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            ch.dizzy_points = ch.dizzy_points.wrapping_add(v);
+            Ok(ExecResult::Executed)
+        }
+        "dizzypointsset" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.dizzy_points = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "hitadd" => {
+            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            ch.hit_count = ch.hit_count.wrapping_add(v);
+            Ok(ExecResult::Executed)
+        }
+        "scoreadd" => {
+            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            ch.score = ch.score.wrapping_add(v);
+            Ok(ExecResult::Executed)
+        }
+        "angleset" => {
+            if let Some(v) = param_f32(ctrl, "value", ch)? {
+                ch.angle = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "angleadd" => {
+            ch.angle += param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+            Ok(ExecResult::Executed)
+        }
+        "anglemul" => {
+            ch.angle *= param_f32(ctrl, "value", ch)?.unwrap_or(1.0);
+            Ok(ExecResult::Executed)
+        }
+        "attackdist" => {
+            if let Some(v) = param_f32(ctrl, "value", ch)? {
+                ch.attack_dist = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "attackmulset" => {
+            if let Some(v) = param_f32(ctrl, "value", ch)? {
+                ch.attack_mult = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "defencemulset" => {
+            if let Some(v) = param_f32(ctrl, "value", ch)? {
+                ch.defence_mult = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "groundleveloffset" => {
+            if let Some(v) = param_f32(ctrl, "value", ch)? {
+                ch.ground_level_offset = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "hitvelset" => {
+            let x = param_i32(ctrl, "x", ch)?.unwrap_or(1) != 0;
+            let y = param_i32(ctrl, "y", ch)?.unwrap_or(1) != 0;
+            if x {
+                ch.vel[0] = 0.0;
+            }
+            if y {
+                ch.vel[1] = 0.0;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "hitfallset" => {
+            let v = param_i32(ctrl, "value", ch)?.unwrap_or(-1);
+            if v >= 0 {
+                ch.fall = v != 0;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "hitfallvel" => Ok(ExecResult::Executed), // reduced: no fall velocity table yet
+        "movehitreset" => {
+            ch.hitdef = None;
+            Ok(ExecResult::Executed)
+        }
+        "assertspecial" => Ok(ExecResult::Executed), // flags not modelled yet
+        "playerpush" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.push_enabled = v != 0;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "screenbound" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.screen_bound = v != 0;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "offset" => {
+            if let Some(x) = param_f32(ctrl, "x", ch)? {
+                ch.offset[0] = x;
+            }
+            if let Some(y) = param_f32(ctrl, "y", ch)? {
+                ch.offset[1] = y;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "depth" => Ok(ExecResult::Executed), // z-depth is not modelled in the 2D loop yet
         _ => Ok(ExecResult::Unsupported),
+    }
+}
+
+fn parse_state_type(v: &str) -> Option<StateType> {
+    match v.trim().chars().next()?.to_ascii_lowercase() {
+        's' => Some(StateType::S),
+        'c' => Some(StateType::C),
+        'a' => Some(StateType::A),
+        'l' => Some(StateType::L),
+        'u' => Some(StateType::U),
+        _ => None,
+    }
+}
+
+fn parse_move_type(v: &str) -> Option<ikemen_vm::MoveType> {
+    match v.trim().chars().next()?.to_ascii_lowercase() {
+        'i' => Some(ikemen_vm::MoveType::I),
+        'a' => Some(ikemen_vm::MoveType::A),
+        'h' => Some(ikemen_vm::MoveType::H),
+        'u' => Some(ikemen_vm::MoveType::U),
+        _ => None,
+    }
+}
+
+fn parse_physics(v: &str) -> Option<Physics> {
+    match v.trim().chars().next()?.to_ascii_lowercase() {
+        's' => Some(Physics::S),
+        'c' => Some(Physics::C),
+        'a' => Some(Physics::A),
+        'n' => Some(Physics::N),
+        'u' => Some(Physics::U),
+        _ => None,
     }
 }
 
@@ -751,6 +977,9 @@ impl Sim {
         for ch in &mut self.chars {
             if ch.hitpause > 0 {
                 continue; // frozen while hitpaused
+            }
+            if ch.pos_freeze {
+                continue; // PosFreeze: velocity is not applied
             }
             if ch.hitstun > 0 {
                 // Knockback fall: gravity applies regardless of the state's
