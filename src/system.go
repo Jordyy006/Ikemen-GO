@@ -440,6 +440,25 @@ func (s *System) init(w, h int32) *lua.LState {
 		}
 	}
 
+	if p := os.Getenv("IKEMEN_STACKDUMP"); p != "" {
+		secs := 30
+		if v := os.Getenv("IKEMEN_STACKDUMP_AFTER"); v != "" {
+			if n, e := strconv.Atoi(v); e == nil && n > 0 {
+				secs = n
+			}
+		}
+		go func() {
+			time.Sleep(time.Duration(secs) * time.Second)
+			buf := make([]byte, 1<<20)
+			n := runtime.Stack(buf, true)
+			if err := os.WriteFile(p, buf[:n], 0o644); err != nil {
+				LogMessage("[stackdump] write: %v", err)
+				return
+			}
+			LogMessage("[stackdump] written to %s", p)
+		}()
+	}
+
 	if p := os.Getenv("IKEMEN_HEAPDUMP"); p != "" {
 		secs := 180
 		if v := os.Getenv("IKEMEN_HEAPDUMP_AFTER"); v != "" {
