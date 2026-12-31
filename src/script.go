@@ -4397,6 +4397,10 @@ func systemScriptInit(l *lua.LState) {
 		@function loading
 		@treturn boolean loading `true` if the loader is in `LS_Loading` state.
 		function loading() end*/
+		// The quick-VS Lua path busy-waits with `while loading() do end`
+		// without refresh()/await(); drain worker uploads here or the loader
+		// blocks forever on the bounded upload queue.
+		sys.runMainThreadTaskBudget(2 * time.Millisecond)
 		l.Push(lua.LBool(sys.loader.state == LS_Loading))
 		return 1
 	})
@@ -5592,6 +5596,9 @@ func systemScriptInit(l *lua.LState) {
 		@function preloading
 		@treturn boolean `true` if assets are still being preloaded.
 		function preloading() end*/
+		// Mod scripts also wait in Lua loops; keep the upload queue moving
+		// even when no frame is drawn between iterations.
+		sys.runMainThreadTaskBudget(2 * time.Millisecond)
 		l.Push(lua.LBool(!sys.sel.AllPreloadsReady()))
 		return 1
 	})
