@@ -210,8 +210,8 @@ impl CommandBuffer {
             if fi == min_fi {
                 return false;
             }
-            let previous = fi.checked_sub(1).map(|index| &self.frames[index]);
             fi -= 1;
+            let previous = fi.checked_sub(1).map(|index| &self.frames[index]);
             if token_matches(&def.tokens[ti - 1], &self.frames[fi], previous) {
                 ti -= 1;
             }
