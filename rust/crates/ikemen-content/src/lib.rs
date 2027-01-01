@@ -788,6 +788,7 @@ mod tests {
 #[cfg(test)]
 mod real_def_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn finds_data_directory_with_plain_mugen_common1_cns() {
