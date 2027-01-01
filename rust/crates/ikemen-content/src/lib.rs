@@ -270,9 +270,8 @@ impl LoadedChar {
             // exists and fails to compile must not silently disappear.
             if path.exists() {
                 let content = read_text(path)?;
-                zss.compile_file(&content, &constants).map_err(|e| {
-                    ContentError::Cns(format!("{}: {e}", path.display()))
-                })?;
+                zss.compile_file(&content, &constants)
+                    .map_err(|e| ContentError::Cns(format!("{}: {e}", path.display())))?;
             }
         }
         zss.warnings.clear();
