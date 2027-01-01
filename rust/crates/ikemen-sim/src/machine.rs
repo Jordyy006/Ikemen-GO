@@ -2186,7 +2186,7 @@ mod input_runtime_tests {
     #[test]
     fn double_tap_forward_enters_run_state() {
         let mut sim = sim_with_cns(
-            "[Statedef 0]\\ntype = S\\nphysics = S\\nctrl = 1\\n[Statedef 100]\\ntype = S\\nphysics = S\\n",
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 100]\ntype = S\nphysics = S\n",
         );
         sim.chars[0].commands = vec!["holdfwd".into(), "doubletapfwd".into()];
         sim.tick().unwrap();
@@ -2196,7 +2196,7 @@ mod input_runtime_tests {
     #[test]
     fn jump_and_crouch_inputs_enter_common_movement_states() {
         let mut sim = sim_with_cns(
-            "[Statedef 0]\\ntype = S\\nphysics = S\\nctrl = 1\\n[Statedef 10]\\ntype = C\\nphysics = C\\n[Statedef 40]\\ntype = S\\nphysics = S\\nctrl = 0\\n",
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 10]\ntype = C\nphysics = C\n[Statedef 40]\ntype = S\nphysics = S\nctrl = 0\n",
         );
         sim.chars[0].commands = vec!["holddown".into()];
         sim.tick().unwrap();
