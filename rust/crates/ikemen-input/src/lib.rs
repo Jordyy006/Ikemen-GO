@@ -17,6 +17,31 @@ pub struct CommandDef {
 }
 
 /// Parses the `[Command]` blocks of a `.cmd` file (case-insensitive).
+fn is_plain_direction(token: &str) -> bool {
+    matches!(
+        token,
+        "U" | "D" | "B" | "F" | "L" | "R" | "N" | "UF" | "UB" | "DF" | "DB" | "UL"
+            | "UR" | "DL" | "DR"
+    )
+}
+
+fn expand_auto_greater(tokens: Vec<String>) -> Vec<String> {
+    if tokens.len() < 2 {
+        return tokens;
+    }
+    let mut expanded = Vec::with_capacity(tokens.len() * 2);
+    expanded.push(tokens[0].clone());
+    for index in 1..tokens.len() {
+        if tokens[index] == tokens[index - 1] && is_plain_direction(&tokens[index]) {
+            expanded.push(format!(">~{}", tokens[index]));
+            expanded.push(format!(">{}", tokens[index]));
+        } else {
+            expanded.push(tokens[index].clone());
+        }
+    }
+    expanded
+}
+
 pub fn parse_cmd(text: &str) -> Vec<CommandDef> {
     let doc = IniDocument::parse(text);
     doc.blocks
@@ -25,13 +50,15 @@ pub fn parse_cmd(text: &str) -> Vec<CommandDef> {
         .filter_map(|b| {
             let section = &b.section;
             let name = section.get("name")?.trim().trim_matches('"').to_string();
-            let tokens = section
-                .get("command")
-                .unwrap_or("")
-                .split(',')
-                .map(|t| t.trim().to_string())
-                .filter(|t| !t.is_empty())
-                .collect();
+            let tokens = expand_auto_greater(
+                section
+                    .get("command")
+                    .unwrap_or("")
+                    .split(',')
+                    .map(|token| token.trim().to_string())
+                    .filter(|token| !token.is_empty())
+                    .collect(),
+            );
             Some(CommandDef {
                 name,
                 tokens,
@@ -364,6 +391,17 @@ time = 15
         assert_eq!(cmds[1].tokens, vec!["D", "DF", "F", "a"]);
         assert_eq!(cmds[1].time, 15);
         assert_eq!(cmds[1].buffer_time, 1);
+    }
+
+    #[test]
+    fn expands_repeated_directions_into_release_and_press_steps() {
+        let commands = parse_cmd(
+            "[Command]\\nname = \"double-forward\"\\ncommand = F, F\\ntime = 15\\n",
+        );
+        assert_eq!(
+            commands[0].tokens,
+            vec!["F", ">~F", ">F"]
+        );
     }
 
     #[test]
