@@ -629,12 +629,31 @@ pub struct BgLayer {
 }
 
 /// Loaded stage content.
-#[derive(Default)]
 pub struct Stage {
     pub name: String,
     pub author: String,
+    /// Coordinate space declared by [StageInfo] localcoord.
+    pub localcoord: [i32; 2],
+    /// Player 1 and player 2 start coordinates from [PlayerInfo].
+    pub player_start: [[i32; 2]; 2],
+    /// Player 1 and player 2 initial facing directions.
+    pub player_facing: [i32; 2],
     pub sff: Option<Sff>,
     pub layers: Vec<BgLayer>,
+}
+
+impl Default for Stage {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            author: String::new(),
+            localcoord: [320, 240],
+            player_start: [[-70, 0], [70, 0]],
+            player_facing: [1, -1],
+            sff: None,
+            layers: Vec::new(),
+        }
+    }
 }
 
 impl Stage {
@@ -646,6 +665,36 @@ impl Stage {
         let info = doc.section("info");
         let stageinfo = doc.section("stageinfo");
         let bgdef = doc.section("bgdef");
+        let localcoord = stageinfo
+            .and_then(|section| section.get("localcoord"))
+            .map(list)
+            .map(|parts| {
+                [
+                    parts.first().map(|value| atoi(value)).unwrap_or(320),
+                    parts.get(1).map(|value| atoi(value)).unwrap_or(240),
+                ]
+            })
+            .filter(|coord| coord[0] > 0 && coord[1] > 0)
+            .unwrap_or([320, 240]);
+        let mut player_start = [[-70, 0], [70, 0]];
+        let mut player_facing = [1, -1];
+        if let Some(player_info) = doc.section("playerinfo") {
+            for index in 0..2 {
+                let prefix = format!("p{}", index + 1);
+                if let Some(value) = player_info.get(&format!("{prefix}startx")) {
+                    player_start[index][0] = atoi(value);
+                }
+                if let Some(value) = player_info.get(&format!("{prefix}starty")) {
+                    player_start[index][1] = atoi(value);
+                }
+                if let Some(value) = player_info.get(&format!("{prefix}facing")) {
+                    let facing = atoi(value);
+                    if facing != 0 {
+                        player_facing[index] = facing.signum();
+                    }
+                }
+            }
+        }
         let name = info
             .and_then(|section| section.get("displayname").or_else(|| section.get("name")))
             .or_else(|| stageinfo.and_then(|section| section.get("name")))
@@ -735,6 +784,9 @@ impl Stage {
         Ok(Self {
             name,
             author,
+            localcoord,
+            player_start,
+            player_facing,
             sff,
             layers,
         })
@@ -888,7 +940,7 @@ mod screenpack_tests {
         fs::write(dir.join("custom/fight.def"), "[Files]\n").unwrap();
         fs::write(
             dir.join("data/stages/castle.def"),
-            "[Info]\nname = Castle\nauthor = Test\n[StageInfo]\nlocalcoord = 640, 480\n[BG 0]\ntype = normal\nspriteno = 1, 0\nstart = 12, 24\ndelta = 0.5, 1\ntile = 1, 0\n",
+            "[Info]\nname = Castle\nauthor = Test\n[StageInfo]\nlocalcoord = 640, 480\n[PlayerInfo]\np1startx = -110\np1starty = 5\np1facing = 1\np2startx = 135\np2starty = -3\np2facing = -1\n[BG 0]\ntype = normal\nspriteno = 1, 0\nstart = 12, 24\ndelta = 0.5, 1\ntile = 1, 0\n",
         )
         .unwrap();
 
@@ -907,6 +959,9 @@ mod screenpack_tests {
         let stage = screenpack.load_stage(0).unwrap();
         assert_eq!(stage.name, "Castle");
         assert_eq!(stage.author, "Test");
+        assert_eq!(stage.localcoord, [640, 480]);
+        assert_eq!(stage.player_start, [[-110, 5], [135, -3]]);
+        assert_eq!(stage.player_facing, [1, -1]);
         assert_eq!(stage.layers.len(), 1);
         assert_eq!(stage.layers[0].sprite, Some((1, 0)));
         assert_eq!(stage.layers[0].start, [12, 24]);
