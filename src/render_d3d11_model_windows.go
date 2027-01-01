@@ -1236,14 +1236,25 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 	}
 	r.uploadModelCB()
 
-	// Pipeline.
-	syscall.SyscallN(r.ctx.Vtbl.VSSetShader, ctx, uintptr(r.modelVS), 0, 0)
-	syscall.SyscallN(r.ctx.Vtbl.PSSetShader, ctx, uintptr(r.modelPS), 0, 0)
-	syscall.SyscallN(r.ctx.Vtbl.IASetInputLayout, ctx, uintptr(r.modelLayout))
-	syscall.SyscallN(r.ctx.Vtbl.VSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.modelCB)))
-	syscall.SyscallN(r.ctx.Vtbl.PSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.modelCB)))
+	mb := &r.modelBound
+	// Pipeline (shaders, layout, CB): set once until the sprite pipeline binds.
+	if !mb.valid {
+		mb.vsTex = [2]unsafe.Pointer{}
+		mb.vsSamp = [2]unsafe.Pointer{}
+		mb.psTex = [5]unsafe.Pointer{}
+		mb.psSamp = [5]unsafe.Pointer{}
+		mb.raster, mb.dss, mb.blend = nil, nil, nil
+		mb.vb, mb.ib = nil, nil
+		mb.topology = 0
+		syscall.SyscallN(r.ctx.Vtbl.VSSetShader, ctx, uintptr(r.modelVS), 0, 0)
+		syscall.SyscallN(r.ctx.Vtbl.PSSetShader, ctx, uintptr(r.modelPS), 0, 0)
+		syscall.SyscallN(r.ctx.Vtbl.IASetInputLayout, ctx, uintptr(r.modelLayout))
+		syscall.SyscallN(r.ctx.Vtbl.VSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.modelCB)))
+		syscall.SyscallN(r.ctx.Vtbl.PSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.modelCB)))
+		mb.valid = true
+	}
 
-	// Rasterizer / depth / blend.
+	// Rasterizer / depth / blend (only when they change).
 	raster := r.modelRaster
 	dss := r.modelDSS
 	if d3dModelDebugNoCull {
@@ -1252,41 +1263,59 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 	if d3dModelDebugNoDepth {
 		dss = r.dssOff
 	}
-	if raster != nil {
+	if raster != nil && mb.raster != raster {
 		syscall.SyscallN(r.ctx.Vtbl.RSSetState, ctx, uintptr(raster))
+		mb.raster = raster
 	}
-	if dss != nil {
+	if dss != nil && mb.dss != dss {
 		syscall.SyscallN(r.ctx.Vtbl.OMSetDepthStencilState, ctx, uintptr(dss), 0)
+		mb.dss = dss
 	}
-	if bs := r.blendStateFor(r.curBlendKey); bs != nil {
+	if bs := r.blendStateFor(r.curBlendKey); bs != nil && mb.blend != bs {
 		syscall.SyscallN(r.ctx.Vtbl.OMSetBlendState, ctx, uintptr(bs), 0, 0xFFFFFFFF)
+		mb.blend = bs
 	}
 
-	// Textures: VS slots 0..1, PS slots 0..4.
+	// Textures: VS slots 0..1, PS slots 0..4 (only when they change).
 	for i := 0; i < 2; i++ {
 		var srv, samp unsafe.Pointer
 		if t := r.modelTexVS[i]; t != nil {
 			srv, samp = t.srv, t.ensureSampler()
 		}
-		syscall.SyscallN(r.ctx.Vtbl.VSSetShaderResources, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&srv)))
-		syscall.SyscallN(r.ctx.Vtbl.VSSetSamplers, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&samp)))
+		if mb.vsTex[i] != srv || mb.vsSamp[i] != samp {
+			syscall.SyscallN(r.ctx.Vtbl.VSSetShaderResources, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&srv)))
+			syscall.SyscallN(r.ctx.Vtbl.VSSetSamplers, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&samp)))
+			mb.vsTex[i], mb.vsSamp[i] = srv, samp
+		}
 	}
 	for i := 0; i < 5; i++ {
 		var srv, samp unsafe.Pointer
 		if t := r.modelTexPS[i]; t != nil {
 			srv, samp = t.srv, t.ensureSampler()
 		}
-		syscall.SyscallN(r.ctx.Vtbl.PSSetShaderResources, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&srv)))
-		syscall.SyscallN(r.ctx.Vtbl.PSSetSamplers, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&samp)))
+		if mb.psTex[i] != srv || mb.psSamp[i] != samp {
+			syscall.SyscallN(r.ctx.Vtbl.PSSetShaderResources, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&srv)))
+			syscall.SyscallN(r.ctx.Vtbl.PSSetSamplers, ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&samp)))
+			mb.psTex[i], mb.psSamp[i] = srv, samp
+		}
 	}
 
 	// Geometry.
-	stride := uint32(unsafe.Sizeof(d3dModelVertex{}))
-	var zoff uint32
-	syscall.SyscallN(r.ctx.Vtbl.IASetVertexBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&vb)),
-		uintptr(unsafe.Pointer(&stride)), uintptr(unsafe.Pointer(&zoff)))
-	syscall.SyscallN(r.ctx.Vtbl.IASetIndexBuffer, ctx, uintptr(ib), uintptr(42) /*DXGI_FORMAT_R32_UINT*/, 0)
-	syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(d3d11TopologyFor(mode)))
+	if mb.vb != vb {
+		stride := uint32(unsafe.Sizeof(d3dModelVertex{}))
+		var zoff uint32
+		syscall.SyscallN(r.ctx.Vtbl.IASetVertexBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&vb)),
+			uintptr(unsafe.Pointer(&stride)), uintptr(unsafe.Pointer(&zoff)))
+		mb.vb = vb
+	}
+	if mb.ib != ib {
+		syscall.SyscallN(r.ctx.Vtbl.IASetIndexBuffer, ctx, uintptr(ib), uintptr(42) /*DXGI_FORMAT_R32_UINT*/, 0)
+		mb.ib = ib
+	}
+	if topo := d3d11TopologyFor(mode); mb.topology != topo {
+		syscall.SyscallN(r.ctx.Vtbl.IASetPrimitiveTopology, ctx, uintptr(topo))
+		mb.topology = topo
+	}
 	syscall.SyscallN(r.ctx.Vtbl.DrawIndexed, ctx, uintptr(uint32(count)), uintptr(uint32(offset/4)), 0)
 
 	r.modelDrawCount++
@@ -1322,5 +1351,22 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 	}
 
 	// The sprite pipeline cache is stale now (different shaders/layout/CB/textures).
-	r.invalidateBindings()
+	// Only the sprite cache is dropped: modelBound stays valid across the
+	// primitives of the same scene.
+	r.bound = d3dBound{}
+}
+
+// d3dModelBound tracks what is currently bound by the model pipeline so
+// consecutive primitives only rebind what differs.
+type d3dModelBound struct {
+	valid    bool
+	raster   unsafe.Pointer
+	dss      unsafe.Pointer
+	blend    unsafe.Pointer
+	vsTex    [2]unsafe.Pointer
+	vsSamp   [2]unsafe.Pointer
+	psTex    [5]unsafe.Pointer
+	psSamp   [5]unsafe.Pointer
+	vb, ib   unsafe.Pointer
+	topology uint32
 }

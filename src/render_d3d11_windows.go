@@ -747,6 +747,7 @@ type Renderer_D3D11 struct {
 	modelCurrentVB  unsafe.Pointer
 	modelDrawNanos  int64
 	modelDrawCalls  int
+	modelBound      d3dModelBound
 }
 
 func newD3D11Renderers() (Renderer, FontRenderer) {
@@ -1823,9 +1824,12 @@ func (r *Renderer_D3D11) uploadCB() {
 // state behind bindCommon's back (blit, font pipeline, render target change).
 func (r *Renderer_D3D11) invalidateBindings() {
 	r.bound = d3dBound{}
+	r.modelBound.valid = false
 }
 
 func (r *Renderer_D3D11) bindCommon() {
+	// The 2D pipeline overwrites the shaders/buffers the model cache tracks.
+	r.modelBound.valid = false
 	r.uploadCB()
 	ctx := r.ctxPtr()
 	if !r.bound.pipeline {
