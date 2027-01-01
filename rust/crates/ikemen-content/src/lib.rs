@@ -554,14 +554,14 @@ impl Stage {
 
         let sff = match spr_name {
             Some(name) => Some(
-                Sff::open(&read_bytes(&dir.join(name))?, SffKind::Stage)
+                Sff::open(&read_bytes(&resolve_screenpack_file(dir, &name))?, SffKind::Stage)
                     .map_err(|e| ContentError::Sff(e.to_string()))?,
             ),
             None => None,
         };
 
         let layers_text = match bg_name {
-            Some(name) => read_text(&dir.join(name))?,
+            Some(name) => read_text(&resolve_screenpack_file(dir, &name))?,
             None => text,
         };
         let layers_doc = IniDocument::parse(&layers_text);
