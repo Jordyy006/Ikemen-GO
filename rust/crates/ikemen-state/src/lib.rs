@@ -93,6 +93,28 @@ pub struct HitDefRun {
     pub attr: String,
 }
 
+/// Kind of spawned entity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntityKind {
+    Explod,
+    Helper,
+    Projectile,
+}
+
+/// A spawned effect (reduced Explod/Helper/Projectile entity).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entity {
+    pub kind: EntityKind,
+    pub owner: usize,
+    pub anim_no: i32,
+    pub pos: [f32; 2],
+    pub vel: [f32; 2],
+    pub anim_time: i32,
+    /// Remaining ticks, `-1` = forever.
+    pub life: i32,
+    pub damage: i32,
+}
+
 /// Extra per-character state for controllers whose subsystem is not simulated
 /// yet (visual effects, clipboard, spawn requests, map variables, ...).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -120,6 +142,8 @@ pub struct CharExt {
     pub records: std::collections::BTreeMap<String, String>,
     /// `MatchRestart` requested.
     pub match_restart: bool,
+    /// Entities requested by controllers this tick (drained by the sim).
+    pub spawn_queue: Vec<Entity>,
 }
 
 /// Default number of integer/fvar variables per character.
@@ -307,6 +331,7 @@ pub struct GameState {
     pub system: SystemState,
     pub chars: Vec<CharState>,
     pub round: RoundState,
+    pub entities: Vec<Entity>,
 }
 
 /// Round progress that a rollback must restore.
@@ -491,6 +516,23 @@ impl GameState {
                 None => bytes.push(0),
             }
             bytes.extend_from_slice(format!("{:?}", c.ext).as_bytes());
+        }
+        bytes.extend_from_slice(&(self.entities.len() as u32).to_le_bytes());
+        for e in &self.entities {
+            let kind: u8 = match e.kind {
+                EntityKind::Explod => 0,
+                EntityKind::Helper => 1,
+                EntityKind::Projectile => 2,
+            };
+            bytes.push(kind);
+            bytes.extend_from_slice(&(e.owner as u32).to_le_bytes());
+            bytes.extend_from_slice(&e.anim_no.to_le_bytes());
+            for v in [e.pos[0], e.pos[1], e.vel[0], e.vel[1]] {
+                bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+            bytes.extend_from_slice(&e.anim_time.to_le_bytes());
+            bytes.extend_from_slice(&e.life.to_le_bytes());
+            bytes.extend_from_slice(&e.damage.to_le_bytes());
         }
         fnv1a32(&bytes)
     }

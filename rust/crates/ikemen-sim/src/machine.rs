@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use ikemen_air::{frame_at, frame_index_at, AnimFrame, AnimationTable};
-use ikemen_state::{CharState, GameState, HitDefRun, RoundState};
+use ikemen_state::{CharState, Entity, EntityKind, GameState, HitDefRun, RoundState};
 use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
 use thiserror::Error;
@@ -953,6 +953,37 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "explod" | "helper" | "projectile" | "makedust" | "gamemakeanim" | "createplatform" => {
+            let kind = match ctrl.name.as_str() {
+                "helper" => EntityKind::Helper,
+                "projectile" => EntityKind::Projectile,
+                _ => EntityKind::Explod,
+            };
+            let anim = raw_i32(ctrl, "anim")
+                .or_else(|| raw_i32(ctrl, "projanim"))
+                .unwrap_or(0);
+            let parse_pair = |name: &str| -> Option<[f32; 2]> {
+                let raw = ctrl.raw_params.get(name)?;
+                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
+                Some([it.next()?, it.next().unwrap_or(0.0)])
+            };
+            let pos = parse_pair("pos").unwrap_or([0.0, 0.0]);
+            let vel = parse_pair("vel")
+                .or_else(|| parse_pair("velocity"))
+                .unwrap_or([0.0, 0.0]);
+            let life = raw_i32(ctrl, "projremovetime")
+                .or_else(|| raw_i32(ctrl, "removetime"))
+                .unwrap_or(if kind == EntityKind::Helper { -1 } else { 60 });
+            let damage = raw_i32(ctrl, "damage").unwrap_or(0);
+            ch.ext.spawn_queue.push(Entity {
+                kind,
+                owner: 0,
+                anim_no: anim,
+                pos,
+                vel,
+                anim_time: 0,
+                life,
+                damage,
+            });
             ch.ext.spawns.push(ctrl.name.clone());
             Ok(ExecResult::Executed)
         }
@@ -1138,6 +1169,8 @@ pub struct Sim {
     pub warnings: BTreeSet<String>,
     /// Deterministic match RNG (`SystemStateVars.randseed`).
     pub rng: ikemen_core::Rng,
+    /// Spawned entities (Explod / Helper / Projectile).
+    pub entities: Vec<Entity>,
 }
 
 impl Default for Sim {
@@ -1158,6 +1191,7 @@ impl Default for Sim {
             round_wins: Vec::new(),
             warnings: BTreeSet::new(),
             rng: ikemen_core::Rng::new(0),
+            entities: Vec::new(),
         }
     }
 }
@@ -1239,6 +1273,22 @@ impl Sim {
                 self.tick_char(i)?;
             }
         }
+        // Drain spawn requests (Explod/Helper/Projectile) and advance entities.
+        for (i, ch) in self.chars.iter_mut().enumerate() {
+            for mut e in ch.ext.spawn_queue.drain(..) {
+                e.owner = i;
+                self.entities.push(e);
+            }
+        }
+        for e in &mut self.entities {
+            e.pos[0] += e.vel[0];
+            e.pos[1] += e.vel[1];
+            e.anim_time += 1;
+            if e.life > 0 {
+                e.life -= 1;
+            }
+        }
+        self.entities.retain(|e| e.life != 0);
         // Round-time requests from `RoundTimeAdd` / `RoundTimeSet`.
         for ch in &mut self.chars {
             if let Some(v) = ch.pending_round_time_set.take() {
@@ -1279,6 +1329,7 @@ impl Sim {
                 winner: self.round_winner,
                 wins: self.round_wins.clone(),
             },
+            entities: self.entities.clone(),
             ..GameState::default()
         }
     }
@@ -1292,6 +1343,7 @@ impl Sim {
         self.round_over = state.round.over;
         self.round_winner = state.round.winner;
         self.round_wins = state.round.wins.clone();
+        self.entities = state.entities.clone();
         self.update_camera();
     }
 

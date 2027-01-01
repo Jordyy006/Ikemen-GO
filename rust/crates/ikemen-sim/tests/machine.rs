@@ -1093,6 +1093,42 @@ trigger1 = 1
 }
 
 #[test]
+fn explod_spawns_an_entity_moves_and_expires() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, spawn]
+type = Explod
+anim = 7
+pos = 10, -20
+vel = 1, 0
+removetime = 3
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.entities.len(), 1);
+    let e = &sim.entities[0];
+    assert_eq!(e.kind, ikemen_state::EntityKind::Explod);
+    assert_eq!(e.owner, idx);
+    assert_eq!(e.anim_no, 7);
+    // Spawned this tick, then advanced once: pos 10+1, life 3-1.
+    assert_eq!(e.pos, [11.0, -20.0]);
+    assert_eq!(e.life, 2);
+
+    sim.tick().unwrap();
+    assert_eq!(sim.entities[0].pos, [12.0, -20.0]);
+    assert_eq!(sim.entities[0].life, 1);
+
+    sim.tick().unwrap();
+    assert!(sim.entities.is_empty());
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
