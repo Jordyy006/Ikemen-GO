@@ -742,6 +742,7 @@ type Renderer_D3D11 struct {
 	modelInPass    bool
 	modelDrawCount uint64
 	modelPackLogged bool
+	modelFirstPos [3]float32
 }
 
 func newD3D11Renderers() (Renderer, FontRenderer) {

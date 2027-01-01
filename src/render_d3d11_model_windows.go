@@ -17,6 +17,8 @@ import (
 	"os"
 	"syscall"
 	"unsafe"
+
+	mgl "github.com/go-gl/mathgl/mgl32"
 )
 
 var d3dModelDebug = os.Getenv("IKEMEN_MODEL_DEBUG") != ""
@@ -1124,6 +1126,7 @@ func (r *Renderer_D3D11) buildModelVertexBuffer(numVertices, vertAttrOffset uint
 	}
 	if !r.modelPackLogged && n > 0 {
 		r.modelPackLogged = true
+		r.modelFirstPos = out[0].Pos
 		LogMessage("[D3D11] model pack: dataLen=%d off=%d n=%d v0.pos=(%.3f,%.3f,%.3f) v0.uv=(%.3f,%.3f) v0.color=(%.2f,%.2f,%.2f,%.2f) flags=(uv=%v nrm=%v tan=%v col=%v j0=%v j1=%v out=%v)",
 			len(data), vertAttrOffset, n, out[0].Pos[0], out[0].Pos[1], out[0].Pos[2],
 			out[0].UV[0], out[0].UV[1], out[0].Color[0], out[0].Color[1], out[0].Color[2], out[0].Color[3],
@@ -1209,6 +1212,20 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 	syscall.SyscallN(r.ctx.Vtbl.DrawIndexed, ctx, uintptr(uint32(count)), uintptr(uint32(offset/4)), 0)
 
 	r.modelDrawCount++
+	if r.modelDrawCount == 1 {
+		m := mgl.Mat4(r.modelCBData.Model)
+		v := mgl.Mat4(r.modelCBData.View)
+		p := mgl.Mat4(r.modelCBData.Projection)
+		fp := r.modelFirstPos
+		clip := p.Mul4(v).Mul4(m).Mul4x1([4]float32{fp[0], fp[1], fp[2], 1})
+		ndc := [3]float32{0, 0, 0}
+		if clip[3] != 0 {
+			ndc = [3]float32{clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]}
+		}
+		LogMessage("[D3D11] clip0=(%.3f,%.3f,%.3f,%.3f) ndc=(%.3f,%.3f,%.3f) mrow0=(%.3f,%.3f,%.3f,%.3f) prow2=(%.3f,%.3f,%.3f,%.3f)",
+			clip[0], clip[1], clip[2], clip[3], ndc[0], ndc[1], ndc[2],
+			m[0], m[1], m[2], m[3], p[2], p[6], p[10], p[14])
+	}
 	if r.modelDrawCount <= 3 || r.modelDrawCount%120 == 0 {
 		srvOK := false
 		if t := r.modelTexPS[0]; t != nil && t.srv != nil {
