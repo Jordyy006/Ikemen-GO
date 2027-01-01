@@ -1,8 +1,7 @@
 //! Input command definitions from M.U.G.E.N `.cmd` files (M6).
 //!
-//! Parses the `[Command]` blocks (`name`, `command`, `time`, `buffer.time`)
-//! used by the command buffer in `src/input.go` (replay-v100). The command
-//! buffer matching itself is not ported yet.
+//! Parses character command definitions and matches their directional/button
+//! tokens against a rolling per-player input history.
 
 use ikemen_core::atoi;
 use ikemen_def::IniDocument;
@@ -43,7 +42,8 @@ pub fn parse_cmd(text: &str) -> Vec<CommandDef> {
         .collect()
 }
 
-/// Minimal attack pad state (used by the test window direct control).
+/// One player's physical pad state. Directions are screen-relative; the
+/// game converts them to forward/back relative to that fighter's facing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PadState {
     pub left: bool,
@@ -53,23 +53,30 @@ pub struct PadState {
     pub a: bool,
     pub b: bool,
     pub c: bool,
+    pub x: bool,
+    pub y: bool,
+    pub z: bool,
+    pub start: bool,
+    pub d: bool,
+    pub w: bool,
+    pub m: bool,
 }
 
-/// Returns whether one `.cmd` token is held in `pad`.
-///
-/// M.U.G.E.N syntax: directions are uppercase (`F`, `B`, `U`, `D`, `DF`, `DB`,
-/// `UF`, `UB`) and buttons lowercase (`a`, `b`, `c`, ...); `B` and `b` are
-/// therefore distinct. Lowercase `f`/`u`/`d` are accepted as directions too
-/// (used by `data/common.cmd`).
+/// Returns whether a case-sensitive M.U.G.E.N command token is held.
+/// Uppercase directions (`F`, `B`, `U`, `D`, `DF`, etc.) are distinct
+/// from lowercase buttons (`a` through `m`).
 pub fn token_held(tok: &str, pad: &PadState) -> bool {
-    // Lowercase single letters are buttons; `B` (uppercase) is "back".
     match tok {
-        "a" => return pad.a,
-        "b" => return pad.b,
-        "c" => return pad.c,
-        _ => {}
-    }
-    match tok.to_ascii_uppercase().as_str() {
+        "a" => pad.a,
+        "b" => pad.b,
+        "c" => pad.c,
+        "x" => pad.x,
+        "y" => pad.y,
+        "z" => pad.z,
+        "s" | "start" => pad.start,
+        "d" => pad.d,
+        "w" => pad.w,
+        "m" | "menu" => pad.m,
         "F" => pad.right,
         "B" => pad.left,
         "U" => pad.up,
@@ -78,8 +85,13 @@ pub fn token_held(tok: &str, pad: &PadState) -> bool {
         "DB" => pad.down && pad.left,
         "UF" => pad.up && pad.right,
         "UB" => pad.up && pad.left,
+        "N" => !pad.left && !pad.right && !pad.up && !pad.down,
         _ => false,
     }
+}
+
+fn is_button_token(tok: &str) -> bool {
+    matches!(tok, "a" | "b" | "c" | "x" | "y" | "z" | "s" | "d" | "w" | "m")
 }
 
 /// Sliding window of the most recent pad frames, used to match [`CommandDef`]
@@ -116,20 +128,27 @@ impl CommandBuffer {
         let len = self.frames.len();
         let window = (def.time.max(1) as usize).min(len);
         let min_fi = len - window;
+        let last = def.tokens.last().expect("non-empty command");
+        // A command is not allowed to remain latched from an old direction or
+        // button sequence after the final token has been released.
+        if !token_held(last, &self.frames[len - 1]) {
+            return false;
+        }
+        if is_button_token(last) && len > 1 && token_held(last, &self.frames[len - 2]) {
+            return false;
+        }
         let mut fi = len - 1;
         let mut ti = def.tokens.len() - 1;
-        loop {
-            if token_held(&def.tokens[ti], &self.frames[fi]) {
-                if ti == 0 {
-                    return true;
-                }
-                ti -= 1;
-            }
+        while ti > 0 {
             if fi == min_fi {
                 return false;
             }
             fi -= 1;
+            if token_held(&def.tokens[ti - 1], &self.frames[fi]) {
+                ti -= 1;
+            }
         }
+        true
     }
 }
 
@@ -216,6 +235,59 @@ time = 15
             ..PadState::default()
         });
         assert!(!buf2.matches(qcf));
+    }
+
+    #[test]
+    fn distinguishes_direction_tokens_from_button_tokens() {
+        let mut pad = PadState {
+            down: true,
+            d: false,
+            ..PadState::default()
+        };
+        assert!(token_held("D", &pad));
+        assert!(!token_held("d", &pad));
+        pad.d = true;
+        assert!(token_held("d", &pad));
+        assert!(token_held("D", &pad));
+    }
+
+    #[test]
+    fn exposes_all_six_attack_buttons_and_extra_buttons() {
+        let pad = PadState {
+            a: true,
+            b: true,
+            c: true,
+            x: true,
+            y: true,
+            z: true,
+            start: true,
+            d: true,
+            w: true,
+            m: true,
+            ..PadState::default()
+        };
+        for token in ["a", "b", "c", "x", "y", "z", "s", "d", "w", "m"] {
+            assert!(token_held(token, &pad), "token {token}");
+        }
+    }
+
+    #[test]
+    fn button_command_is_not_retriggered_while_held() {
+        let def = CommandDef {
+            name: "a".into(),
+            tokens: vec!["a".into()],
+            time: 15,
+            buffer_time: 1,
+        };
+        let mut buf = CommandBuffer::new(60);
+        buf.push(PadState::default());
+        buf.push(PadState { a: true, ..PadState::default() });
+        assert!(buf.matches(&def));
+        buf.push(PadState { a: true, ..PadState::default() });
+        assert!(!buf.matches(&def));
+        buf.push(PadState::default());
+        buf.push(PadState { a: true, ..PadState::default() });
+        assert!(buf.matches(&def));
     }
 
     #[test]
