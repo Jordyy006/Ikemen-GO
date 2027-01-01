@@ -846,15 +846,18 @@ mod screenpack_tests {
         )
         .unwrap();
         fs::create_dir_all(dir.join("custom")).unwrap();
+        fs::create_dir_all(dir.join("data/chars/kfm")).unwrap();
+        fs::create_dir_all(dir.join("data/stages")).unwrap();
+        fs::write(dir.join("data/common.const"), "").unwrap();
+        fs::write(dir.join("data/chars/kfm/kfm.def"), "[Info]\nname = KFM\n").unwrap();
         fs::write(
             dir.join("custom/select.def"),
-            "[Characters]\nkfm.def\n[ExtraStages]\nstages/castle.def\n",
+            "[Characters]\nkfm\nrandomselect\ndummyslot\nskipslot\n[ExtraStages]\nstages/castle\n",
         )
         .unwrap();
         fs::write(dir.join("custom/fight.def"), "[Files]\n").unwrap();
-        fs::create_dir_all(dir.join("custom/stages")).unwrap();
         fs::write(
-            dir.join("custom/stages/castle.def"),
+            dir.join("data/stages/castle.def"),
             "[StageInfo]\nname = Castle\nauthor = Test\n",
         )
         .unwrap();
@@ -862,8 +865,15 @@ mod screenpack_tests {
         let screenpack = ScreenpackDef::load(&dir.join("system.def")).unwrap();
         assert_eq!(screenpack.select_def, dir.join("custom/select.def"));
         assert_eq!(screenpack.fight_def, dir.join("custom/fight.def"));
-        assert_eq!(screenpack.characters[0].definition, "kfm.def");
-        assert_eq!(screenpack.stages[0].definition, "stages/castle.def");
+        assert_eq!(screenpack.characters[0].definition, "kfm");
+        assert_eq!(
+            screenpack.character_path(0),
+            Some(dir.join("data/chars/kfm/kfm.def"))
+        );
+        assert!(screenpack.character_path(1).is_none());
+        assert!(screenpack.character_path(2).is_none());
+        assert!(screenpack.character_path(3).is_none());
+        assert_eq!(screenpack.stages[0].definition, "stages/castle");
         assert_eq!(screenpack.load_stage(0).unwrap().name, "Castle");
         let _ = fs::remove_dir_all(&dir);
     }
