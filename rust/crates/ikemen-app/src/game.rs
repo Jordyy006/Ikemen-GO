@@ -188,18 +188,15 @@ impl Game {
             } else {
                 physical.left
             };
-            let left = physical.left && !physical.right;
-            let right = physical.right && !physical.left;
-            let up = physical.up && !physical.down;
-            let down = physical.down && !physical.up;
             let pad = PadState {
-                // Keep screen-relative L/R separate from facing-relative F/B.
-                left,
-                right,
-                back: raw_left && !raw_right,
-                forward: raw_right && !raw_left,
-                up,
-                down,
+                // Preserve raw directions for CMD's conflict and dollar rules.
+                // Built-in movement below applies neutral SOCD separately.
+                left: physical.left,
+                right: physical.right,
+                back: raw_left,
+                forward: raw_right,
+                up: physical.up,
+                down: physical.down,
                 ..physical
             };
             self.command_buffers[index].push(pad);
@@ -214,23 +211,23 @@ impl Game {
             if self.command_buffers[index].double_tap_back(10) {
                 hits.push("doubletapback".into());
             }
-            if pad.forward {
+            if pad.forward && !pad.back {
                 hits.push("holdfwd".into());
             }
-            if pad.back {
+            if pad.back && !pad.forward {
                 hits.push("holdback".into());
             }
-            if pad.up {
+            if pad.up && !pad.down {
                 hits.push("holdup".into());
             }
-            if pad.down {
+            if pad.down && !pad.up {
                 hits.push("holddown".into());
             }
             hits.sort();
             hits.dedup();
             let ch = &mut self.sim.chars[index];
             ch.commands = hits;
-            ch.guarding = pad.back;
+            ch.guarding = pad.back && !pad.forward;
         }
         let known = self.sim.warnings.len();
         self.sim.tick().map_err(|e| format!("sim: {e:?}"))?;
