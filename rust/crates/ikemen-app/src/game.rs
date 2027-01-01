@@ -185,34 +185,25 @@ impl Game {
         let c = &mut self.canvas;
         c.clear([24, 28, 40, 255]);
 
-        // Stage background layers (layer_no == 0) behind the characters.
+        // Draw stage back layers before the fighters. If the stage contains a
+        // drawable back layer, do not paint the demo's solid ground over it.
+        let has_stage_backdrop = self.stage.as_ref().is_some_and(|stage| {
+            stage.layers.iter().any(|layer| layer.layer_no == 0 && layer.sprite.is_some())
+        });
         if let Some(stage) = &self.stage {
-            if let Some(sff) = &stage.sff {
-                let cam = self.sim.camera.x;
-                for layer in &stage.layers {
-                    if layer.layer_no != 0 {
-                        continue;
-                    }
-                    if let Some((g, n)) = layer.sprite {
-                        if let Some(sprite) = sff.sprite(g, n) {
-                            let x =
-                                WIDTH as i32 / 2 + layer.start[0] - (cam * layer.delta[0]) as i32;
-                            let y = GROUND + layer.start[1];
-                            c.draw_sprite(sff, sprite, x, y, false);
-                        }
-                    }
-                }
-            }
+            draw_stage_layers(c, stage, self.sim.camera.x, 0);
         }
 
-        rect(
-            c,
-            0,
-            GROUND,
-            WIDTH as i32,
-            HEIGHT as i32 - GROUND,
-            [60, 50, 40, 255],
-        );
+        if !has_stage_backdrop {
+            rect(
+                c,
+                0,
+                GROUND,
+                WIDTH as i32,
+                HEIGHT as i32 - GROUND,
+                [60, 50, 40, 255],
+            );
+        }
 
         for (i, ch) in self.sim.chars.iter().enumerate() {
             let x = WIDTH as i32 / 2 + (ch.pos[0] - self.sim.camera.x) as i32;
@@ -250,6 +241,30 @@ impl Game {
                 let x = WIDTH as i32 / 2 + (e.pos[0] - self.sim.camera.x) as i32;
                 let y = GROUND + e.pos[1] as i32;
                 c.draw_anim_frame(sff, anims, e.anim_no, e.anim_time, x, y, false);
+            }
+        }
+
+        // Foreground stage layers cover fighters and entities, as in MUGEN.
+        if let Some(stage) = &self.stage {
+            draw_stage_layers(c, stage, self.sim.camera.x, 1);
+        }
+    }
+}
+
+fn draw_stage_layers(c: &mut Canvas, stage: &Stage, camera_x: f32, layer_no: i32) {
+    let Some(sff) = &stage.sff else {
+        return;
+    };
+    for layer in &stage.layers {
+        if layer.layer_no != layer_no {
+            continue;
+        }
+        if let Some((group, number)) = layer.sprite {
+            if let Some(sprite) = sff.sprite(group, number) {
+                let x = WIDTH as i32 / 2 + layer.start[0]
+                    - (camera_x * layer.delta[0]) as i32;
+                let y = GROUND + layer.start[1];
+                c.draw_sprite(sff, sprite, x, y, false);
             }
         }
     }
