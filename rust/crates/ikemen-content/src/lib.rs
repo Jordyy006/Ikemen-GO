@@ -698,3 +698,43 @@ mod real_def_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+
+#[cfg(test)]
+mod screenpack_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn select_def_preserves_character_and_stage_order_and_options() {
+        let (chars, stages) = parse_select_def(
+            "[Characters]\nkfm/kfm.def, stage=stages/dojo.def, order=1\nother.def\n[ExtraStages]\nstages/dojo.def, order=2\n",
+        );
+        assert_eq!(chars.iter().map(|e| e.definition.as_str()).collect::<Vec<_>>(), vec!["kfm/kfm.def", "other.def"]);
+        assert_eq!(chars[0].options, vec!["stage=stages/dojo.def", "order=1"]);
+        assert_eq!(stages[0].definition, "stages/dojo.def");
+        assert_eq!(stages[0].options, vec!["order=2"]);
+    }
+
+    #[test]
+    fn screenpack_uses_paths_declared_by_system_def() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-screenpack-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("system.def"), "[Files]\nselect = custom/select.def\nfight = custom/fight.def\n").unwrap();
+        fs::create_dir_all(dir.join("custom")).unwrap();
+        fs::write(dir.join("custom/select.def"), "[Characters]\nkfm.def\n[ExtraStages]\ncastle.def\n").unwrap();
+        fs::write(dir.join("custom/fight.def"), "[Files]\n").unwrap();
+
+        let screenpack = ScreenpackDef::load(&dir.join("system.def")).unwrap();
+        assert_eq!(screenpack.select_def, dir.join("custom/select.def"));
+        assert_eq!(screenpack.fight_def, dir.join("custom/fight.def"));
+        assert_eq!(screenpack.characters[0].definition, "kfm.def");
+        assert_eq!(screenpack.stages[0].definition, "castle.def");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
