@@ -95,27 +95,27 @@ pub fn token_held(tok: &str, pad: &PadState) -> bool {
         "DR" => pad.down && pad.right,
         "UL" => pad.up && pad.left,
         "UR" => pad.up && pad.right,
-        "N" => {
-            !pad.left && !pad.right && !pad.back && !pad.forward && !pad.up && !pad.down
-        },
+        "N" => !pad.left && !pad.right && !pad.back && !pad.forward && !pad.up && !pad.down,
         _ => false,
     }
 }
 
 fn is_button_token(tok: &str) -> bool {
-    matches!(tok.strip_prefix('/').or_else(|| tok.strip_prefix('~')).unwrap_or(tok),
-        "a" | "b" | "c" | "x" | "y" | "z" | "s" | "d" | "w" | "m")
+    matches!(
+        tok.strip_prefix('/')
+            .or_else(|| tok.strip_prefix('~'))
+            .unwrap_or(tok),
+        "a" | "b" | "c" | "x" | "y" | "z" | "s" | "d" | "w" | "m"
+    )
 }
 
 /// Evaluates release (`~`) and held (`/`) modifiers using adjacent frames.
 fn token_matches(tok: &str, current: &PadState, previous: Option<&PadState>) -> bool {
     if let Some(inner) = tok.strip_prefix('~') {
-        return !token_held(inner, current)
-            && previous.is_some_and(|pad| token_held(inner, pad));
+        return !token_held(inner, current) && previous.is_some_and(|pad| token_held(inner, pad));
     }
     if let Some(inner) = tok.strip_prefix('/') {
-        return token_held(inner, current)
-            && previous.is_some_and(|pad| token_held(inner, pad));
+        return token_held(inner, current) && previous.is_some_and(|pad| token_held(inner, pad));
     }
     token_held(tok, current)
 }
@@ -165,9 +165,9 @@ impl CommandBuffer {
             return false;
         }
         let first = last.saturating_sub(max_gap.max(1));
-        (first..last - 1).rev().any(|index| {
-            held(&self.frames[index]) && !held(&self.frames[index.saturating_sub(1)])
-        })
+        (first..last - 1)
+            .rev()
+            .any(|index| held(&self.frames[index]) && !held(&self.frames[index.saturating_sub(1)]))
     }
 
     /// Greedy backwards match: the command tokens must appear in order inside
@@ -345,9 +345,15 @@ time = 15
     fn detects_double_tap_forward_and_back() {
         let mut buf = CommandBuffer::new(30);
         buf.push(PadState::default());
-        buf.push(PadState { forward: true, ..PadState::default() });
+        buf.push(PadState {
+            forward: true,
+            ..PadState::default()
+        });
         buf.push(PadState::default());
-        buf.push(PadState { forward: true, ..PadState::default() });
+        buf.push(PadState {
+            forward: true,
+            ..PadState::default()
+        });
         assert!(buf.double_tap_forward(10));
         assert!(!buf.double_tap_back(10));
     }
@@ -367,13 +373,22 @@ time = 15
             buffer_time: 1,
         };
         let mut buf = CommandBuffer::new(10);
-        buf.push(PadState { down: true, ..PadState::default() });
+        buf.push(PadState {
+            down: true,
+            ..PadState::default()
+        });
         buf.push(PadState::default());
         assert!(buf.matches(&release));
 
         let mut held = CommandBuffer::new(10);
-        held.push(PadState { a: true, ..PadState::default() });
-        held.push(PadState { a: true, ..PadState::default() });
+        held.push(PadState {
+            a: true,
+            ..PadState::default()
+        });
+        held.push(PadState {
+            a: true,
+            ..PadState::default()
+        });
         assert!(held.matches(&hold));
     }
 
@@ -387,7 +402,10 @@ time = 15
         };
         let mut buf = CommandBuffer::new(60);
         buf.push(PadState::default());
-        buf.push(PadState { a: true, ..PadState::default() });
+        buf.push(PadState {
+            a: true,
+            ..PadState::default()
+        });
         assert!(buf.matches(&def));
         buf.push(PadState { a: true, ..PadState::default() });
         assert!(!buf.matches(&def));
