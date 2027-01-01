@@ -264,10 +264,48 @@ fn draw_stage_layers(c: &mut Canvas, stage: &Stage, camera_x: f32, layer_no: i32
                 let x = WIDTH as i32 / 2 + layer.start[0]
                     - (camera_x * layer.delta[0]) as i32;
                 let y = GROUND + layer.start[1];
-                c.draw_sprite(sff, sprite, x, y, false);
+                let xs = tiled_positions(
+                    x,
+                    sprite.axis_x,
+                    sprite.width,
+                    layer.tile[0],
+                    WIDTH,
+                );
+                let ys = tiled_positions(
+                    y,
+                    sprite.axis_y,
+                    sprite.height,
+                    layer.tile[1],
+                    HEIGHT,
+                );
+                for &draw_x in &xs {
+                    for &draw_y in &ys {
+                        c.draw_sprite(sff, sprite, draw_x, draw_y, false);
+                    }
+                }
             }
         }
     }
+}
+
+fn tiled_positions(
+    anchor: i32,
+    axis: i16,
+    sprite_size: u16,
+    enabled: bool,
+    extent: u32,
+) -> Vec<i32> {
+    let step = i32::from(sprite_size);
+    if !enabled || step == 0 {
+        return vec![anchor];
+    }
+
+    let left = anchor - i32::from(axis);
+    let first = (-left).div_euclid(step);
+    let last = (extent as i32 - 1 - left).div_euclid(step);
+    (first..=last)
+        .map(|offset| anchor + offset * step)
+        .collect()
 }
 
 fn rect(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) {
@@ -413,6 +451,16 @@ Clsn2: 1
         let _ = fs::remove_file(p1);
         let _ = fs::remove_file(p2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tiled_positions_repeat_from_sprite_axis_across_viewport() {
+        assert_eq!(
+            tiled_positions(0, 0, 100, true, 320),
+            vec![0, 100, 200, 300]
+        );
+        assert_eq!(tiled_positions(10, 0, 100, false, 320), vec![10]);
+        assert_eq!(tiled_positions(0, 10, 100, true, 320), vec![-90, 10, 110, 210]);
     }
 
     #[test]
