@@ -118,37 +118,7 @@ fn common_cmd_files(data_dir: &Path) -> Vec<PathBuf> {
     let Ok(text) = read_text(&config) else {
         return vec![data_dir.join("common.cmd")];
     };
-    let doc = IniDocument::parse(&text);
-    let Some(common) = doc.section("common") else {
-        return vec![data_dir.join("common.cmd")];
-    };
-    let mut entries: Vec<(String, Vec<String>)> = common
-        .entries
-        .iter()
-        .filter(|(key, _)| {
-            let key = key.to_ascii_lowercase();
-            key == "cmd"
-                || (key.starts_with("cmd") && key[3..].bytes().all(|byte| byte.is_ascii_digit()))
-        })
-        .map(|(key, value)| (key.to_ascii_lowercase(), list(value)))
-        .collect();
-    entries.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut paths = Vec::new();
-    for (_, files) in entries {
-        for file in files {
-            let candidate = root.join(&file);
-            paths.push(if candidate.exists() {
-                candidate
-            } else {
-                data_dir.join(Path::new(&file).file_name().unwrap_or_default())
-            });
-        }
-    }
-    if paths.is_empty() {
-        vec![data_dir.join("common.cmd")]
-    } else {
-        paths
-    }
+    common_cmd_paths_from_text(&text, root, data_dir)
 }
 
 #[cfg(test)]
