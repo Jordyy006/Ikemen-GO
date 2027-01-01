@@ -568,12 +568,13 @@ func (r *Renderer_D3D11) initModelPipeline() {
 		}
 		return unsafe.Pointer(obj)
 	}
+	// D3D11_CULL_MODE: NONE=1, FRONT=2, BACK=3.
 	// D3D's viewport flips Y relative to GL, so a triangle that is
 	// counter-clockwise in GL clip space is clockwise in D3D screen space:
 	// GL's default CCW front maps to FrontCounterClockwise = 0.
-	r.rastCullNone = newRaster(3, 0)   // CULL_NONE
-	r.rastCullBackCC = newRaster(2, 0) // GL CCW front (D3D CW)
-	r.rastCullBackCW = newRaster(2, 1) // GL CW front (inverted winding)
+	r.rastCullNone = newRaster(1, 0)   // CULL_NONE
+	r.rastCullBackCC = newRaster(3, 0) // CULL_BACK, GL CCW front (D3D CW)
+	r.rastCullBackCW = newRaster(3, 1) // CULL_BACK, GL CW front (inverted winding)
 
 	r.modelReady = true
 	LogMessage("[D3D11] 3D model pipeline enabled (no shadows/IBL yet)")
