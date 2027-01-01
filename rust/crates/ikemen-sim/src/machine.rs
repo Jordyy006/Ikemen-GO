@@ -2335,7 +2335,7 @@ mod input_runtime_tests {
         // Use a fresh round: a single-character Sim ends its round after the
         // first tick, which correctly blocks further player input.
         let mut jump_sim = sim_with_cns(
-            "[Statedef 0]\\ntype = S\\nphysics = S\\nctrl = 1\\n[Statedef 40]\\ntype = S\\nphysics = S\\nctrl = 0\\n",
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 40]\ntype = S\nphysics = S\nctrl = 0\n",
         );
         jump_sim.chars[0].commands = vec!["holdup".into()];
         jump_sim.tick().unwrap();
