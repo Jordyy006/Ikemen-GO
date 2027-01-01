@@ -70,7 +70,13 @@ pub struct PadState {
 /// Uppercase directions (`F`, `B`, `U`, `D`, `DF`, etc.) are distinct
 /// from lowercase buttons (`a` through `m`).
 pub fn token_held(tok: &str, pad: &PadState) -> bool {
-    if let Some(direction) = tok.strip_prefix('
+    if let Some(direction) = tok.strip_prefix(char::from(36)) {
+        return token_held(direction, pad);
+    }
+    if tok.contains('+') {
+        return tok.split('+').all(|part| token_held(part, pad));
+    }
+    match tok {
         "a" => pad.a,
         "b" => pad.b,
         "c" => pad.c,
