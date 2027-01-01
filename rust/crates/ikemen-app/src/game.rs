@@ -170,12 +170,9 @@ impl Game {
         for (i, ch) in self.sim.chars.iter().enumerate() {
             let x = WIDTH as i32 / 2 + (ch.pos[0] - self.sim.camera.x) as i32;
             let y = GROUND + ch.pos[1] as i32;
-            let anims = self.sim.char_anims[i]
-                .as_ref()
-                .unwrap_or(&self.sim.anims)
-                .clone();
+            let anims = self.sim.char_anims[i].as_ref().unwrap_or(&self.sim.anims);
             let drawn = self.sffs[i].as_ref().is_some_and(|sff| {
-                c.draw_anim_frame(sff, &anims, ch.anim_no, ch.anim_time, x, y, ch.facing < 0.0)
+                c.draw_anim_frame(sff, anims, ch.anim_no, ch.anim_time, x, y, ch.facing < 0.0)
             });
             if !drawn {
                 let body = if ch.hitstun > 0 {

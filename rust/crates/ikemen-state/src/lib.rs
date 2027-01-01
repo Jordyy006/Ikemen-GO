@@ -93,6 +93,29 @@ pub struct HitDefRun {
     pub attr: String,
 }
 
+/// Extra per-character state for controllers whose subsystem is not simulated
+/// yet (visual effects, clipboard, spawn requests, map variables, ...).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CharExt {
+    pub afterimage_time: i32,
+    pub angle_draw: bool,
+    pub env_shake: i32,
+    pub pause: i32,
+    pub super_pause: i32,
+    pub zoom: f32,
+    pub sound: Option<(i32, i32)>,
+    pub clipboard: Vec<String>,
+    pub asserts: Vec<String>,
+    pub spawns: Vec<String>,
+    pub map: std::collections::BTreeMap<String, i32>,
+    pub destroy: bool,
+    pub hit_by: Vec<String>,
+    pub not_hit_by: Vec<String>,
+    pub bind_to: Option<i32>,
+    /// Names recorded for controllers with no simulated subsystem yet.
+    pub custom: Vec<String>,
+}
+
 /// Default number of integer/fvar variables per character.
 pub const DEFAULT_VAR_COUNT: usize = 60;
 pub const DEFAULT_FVAR_COUNT: usize = 40;
@@ -163,6 +186,8 @@ pub struct CharState {
     /// Indices of the targets this character owns (filled on a successful hit
     /// and by `TargetAdd`).
     pub targets: Vec<usize>,
+    /// Velocity received from the last hit (`HitVelSet`).
+    pub hit_vel: [f32; 2],
     /// Seed of the per-character PRNG used by `VarRandom`.
     pub var_seed: i32,
     /// `attr` of the last hit received (for the `hitdefattr` trigger).
@@ -178,6 +203,8 @@ pub struct CharState {
     pub trans: i32,
     /// `RemapPal` (source, destination) palette indices.
     pub pal_remap: Option<(i32, i32)>,
+    /// Auxiliary controller state.
+    pub ext: CharExt,
 }
 
 impl Default for CharState {
@@ -220,6 +247,7 @@ impl Default for CharState {
             push_enabled: true,
             screen_bound: true,
             targets: Vec::new(),
+            hit_vel: [0.0, 0.0],
             var_seed: 1,
             last_hit_attr: String::new(),
             pending_round_time_add: 0,
@@ -228,6 +256,7 @@ impl Default for CharState {
             size_height: [60.0, 0.0],
             trans: 0,
             pal_remap: None,
+            ext: CharExt::default(),
         }
     }
 }
@@ -421,6 +450,9 @@ impl GameState {
                 u8::from(c.screen_bound),
             ]);
             bytes.extend_from_slice(&(c.targets.len() as u32).to_le_bytes());
+            for v in c.hit_vel {
+                bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
             for t in &c.targets {
                 bytes.extend_from_slice(&(*t as u32).to_le_bytes());
             }
@@ -452,6 +484,7 @@ impl GameState {
                 }
                 None => bytes.push(0),
             }
+            bytes.extend_from_slice(format!("{:?}", c.ext).as_bytes());
         }
         fnv1a32(&bytes)
     }

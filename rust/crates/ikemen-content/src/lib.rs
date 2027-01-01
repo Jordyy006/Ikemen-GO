@@ -29,8 +29,13 @@ pub enum ContentError {
     Snd(String),
 }
 
+/// M.U.G.E.N content is often Shift-JIS or Latin-1. The syntax is ASCII, so
+/// non UTF-8 bytes (names, comments) are kept byte for byte.
 fn read_text(path: &Path) -> Result<String, ContentError> {
-    fs::read_to_string(path).map_err(|e| ContentError::Io(format!("{}: {e}", path.display())))
+    let bytes = read_bytes(path)?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect());
+    Ok(text.trim_start_matches('\u{feff}').to_string())
 }
 
 fn read_bytes(path: &Path) -> Result<Vec<u8>, ContentError> {
@@ -76,8 +81,24 @@ impl CharDef {
         }
         if let Some(files) = doc.section("files") {
             def.cmd = list(files.get("cmd").unwrap_or(""));
-            def.cns = list(files.get("cns").unwrap_or(""));
-            def.sff = first(files.get("sff").unwrap_or(""));
+            // Same keys as the Go engine. Later files override earlier ones:
+            // common states first, then `cns`, then `st`, `st0`..`st9`.
+            let keys = ["stcommon", "cns", "st"].map(String::from);
+            for key in keys.into_iter().chain((0..10).map(|n| format!("st{n}"))) {
+                for file in list(files.get(&key).unwrap_or("")) {
+                    // ZSS state files are not supported yet.
+                    if !file.to_ascii_lowercase().ends_with(".zss") {
+                        def.cns.retain(|f| f != &file);
+                        def.cns.push(file);
+                    }
+                }
+            }
+            def.sff = first(
+                files
+                    .get("sprite")
+                    .or_else(|| files.get("sff"))
+                    .unwrap_or(""),
+            );
             def.air = list(files.get("anim").unwrap_or(""));
             def.snd = first(files.get("sound").unwrap_or(""));
         }
@@ -106,7 +127,16 @@ impl LoadedChar {
     /// are resolved against.
     pub fn load_from_text(text: &str, dir: &Path) -> Result<Self, ContentError> {
         let def = CharDef::parse(text);
-        let resolve = |name: &str| dir.join(name);
+        // Next to the `.def` first, then `data/` (shared files).
+        let resolve = |name: &str| {
+            let local = dir.join(name);
+            let shared = Path::new("data").join(name);
+            if !local.exists() && shared.exists() {
+                shared
+            } else {
+                local
+            }
+        };
 
         let mut cns_text = String::new();
         for file in &def.cns {
@@ -295,5 +325,28 @@ mod tests {
         let s = &block.section;
         assert_eq!(s.get("spriteno"), Some("4, 2"));
         assert_eq!(s.get("delta"), Some("0.5, 1"));
+    }
+}
+
+#[cfg(test)]
+mod real_def_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_keys_real_characters_use() {
+        let def = CharDef::parse(
+            "[Files]\ncns = kfm.cns\nst = kfm.cns\nst1 = extra.cns\nstcommon = common1.cns\nsprite = kfm.sff\n",
+        );
+        assert_eq!(def.sff.as_deref(), Some("kfm.sff"));
+        assert_eq!(def.cns, vec!["common1.cns", "kfm.cns", "extra.cns"]);
+    }
+
+    #[test]
+    fn loads_non_utf8_files() {
+        let dir = std::env::temp_dir().join(format!("ikemen-latin1-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.cns"), b"; Fr\xe9d\xe9ric\n[Statedef 0]\n").unwrap();
+        assert!(LoadedChar::load_from_text("[Files]\ncns = a.cns\n", &dir).is_ok());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

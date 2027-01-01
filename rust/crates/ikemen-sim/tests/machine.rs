@@ -1111,7 +1111,7 @@ trigger1 = 1
 
 #[test]
 fn compiled_executor_reports_unsupported_controllers() {
-    let cns = "[Statedef 1]\n[State 1, x]\ntype = PlaySnd\ntrigger1 = 1\n";
+    let cns = "[Statedef 1]\n[State 1, x]\ntype = FakeController\ntrigger1 = 1\n";
     let table = compiled(cns);
     let ctrl: &CompiledController = &table.get(1).unwrap().controllers[0];
     let mut ch = CharState::default();
@@ -1251,4 +1251,36 @@ fn double_ko_ends_the_round_and_rollback_restores_it() {
     sim.restore(&before);
     assert!(!sim.round_over);
     assert_eq!(sim.round_time, 60 * 60);
+}
+
+#[test]
+fn posfreeze_lasts_one_tick_and_unsupported_triggers_do_not_reject_the_file() {
+    let mut sim = review_sim(
+        "[State 0, a]\ntype = PosFreeze\ntrigger1 = time = 0\n\n\
+         [State 0, b]\ntype = VelSet\nx = 1\ntrigger1 = 1\n\n\
+         [State 0, c]\ntype = LifeAdd\nvalue = 1\ntrigger1 = AnimElem = 2, = 1\n",
+    );
+    sim.add_char(review_char(1.0, 100));
+    for _ in 0..3 {
+        sim.tick().unwrap();
+    }
+    assert_eq!(sim.chars[0].pos[0], 2.0);
+    assert_eq!(sim.chars[0].life, 100);
+    assert_eq!(sim.warnings.len(), 1);
+}
+
+#[test]
+fn hitvelset_restores_hit_velocity_and_target_id_minus_one_means_all() {
+    let mut sim = review_sim(
+        "[State 0, a]\ntype = TargetAdd\nplayerid = 2\ntrigger1 = 1\n\n\
+         [State 0, b]\ntype = TargetLifeAdd\nid = -1\nvalue = -5\ntrigger1 = 1\n\n\
+         [State 0, c]\ntype = HitVelSet\nx = 1\ny = 1\ntrigger1 = 1\n",
+    );
+    let mut ch = review_char(1.0, 100);
+    ch.hit_vel = [-2.0, -4.0];
+    sim.add_char(ch);
+    sim.add_char(review_char(-1.0, 100));
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[0].vel, [-2.0, -4.0]);
+    assert!(sim.chars[1].life < 100);
 }

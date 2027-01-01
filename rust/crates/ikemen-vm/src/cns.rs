@@ -441,8 +441,11 @@ fn build_controller(source: &str, pairs: Vec<(String, String)>) -> Result<Contro
                 return Err(CnsError::Message(format!("Invalid trigger name: {key}")));
             };
             let normalized = normalize_trigger_names(&data);
+            // Syntax that is not ported yet must not reject the whole file:
+            // the line becomes an unknown identifier, which evaluates to false
+            // and is listed in `Sim::warnings`.
             let expr = parse_expression(&normalized)
-                .map_err(|e| CnsError::Message(format!("trigger {key}: {e}")))?;
+                .unwrap_or_else(|_| Expr::Ident(format!("unsupported `{data}`")));
             triggers.push(Trigger {
                 number: if is_all { 0 } else { number },
                 expr,

@@ -8,6 +8,7 @@
 //! resolve hitboxes (Clsn1 vs Clsn2 from the AIR animation).
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use ikemen_air::{frame_at, frame_index_at, AnimFrame, AnimationTable};
 use ikemen_state::{CharState, GameState, HitDefRun, RoundState};
@@ -56,11 +57,11 @@ pub struct CompiledState {
 /// All states of one or more compiled CNS files.
 #[derive(Debug, Clone, Default)]
 pub struct StateTable {
-    pub states: HashMap<i32, CompiledState>,
+    pub states: HashMap<i32, Arc<CompiledState>>,
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 69] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 152] = [
     "changestate",
     "varset",
     "varadd",
@@ -130,6 +131,89 @@ pub const SUPPORTED_CONTROLLERS: [&str; 69] = [
     "height",
     "trans",
     "remappal",
+    "afterimage",
+    "afterimagetime",
+    "allpalfx",
+    "angledraw",
+    "appendtoclipboard",
+    "assertanalogvector",
+    "assertcommand",
+    "assertinput",
+    "bgpalfx",
+    "bindtoparent",
+    "bindtoroot",
+    "bindtotarget",
+    "cameractrl",
+    "changemovelist",
+    "clearclipboard",
+    "createplatform",
+    "destroyself",
+    "dialogue",
+    "displaytoclipboard",
+    "dizzyset",
+    "envcolor",
+    "envshake",
+    "explod",
+    "explodbindtime",
+    "fallenvshake",
+    "forcefeedback",
+    "gamemakeanim",
+    "gethitvarset",
+    "guardbreakset",
+    "helper",
+    "hitby",
+    "hitfalldamage",
+    "hitoverride",
+    "lifebaraction",
+    "loadfile",
+    "loadstate",
+    "makedust",
+    "mapreset",
+    "mapset",
+    "matchrestart",
+    "modifybgctrl",
+    "modifybgctrl3d",
+    "modifybgm",
+    "modifyexplod",
+    "modifyhitdef",
+    "modifyplayer",
+    "modifyprojectile",
+    "modifyreflection",
+    "modifyreversaldef",
+    "modifyshadow",
+    "modifysnd",
+    "modifystagebg",
+    "modifystagevar",
+    "modifytext",
+    "nothitby",
+    "overrideclsn",
+    "palfx",
+    "pause",
+    "playbgm",
+    "playsnd",
+    "printtoconsole",
+    "projectile",
+    "remapsprite",
+    "removeexplod",
+    "removetext",
+    "reversaldef",
+    "savefile",
+    "savestate",
+    "shaderset",
+    "shiftinput",
+    "sndpan",
+    "statedef",
+    "stopsnd",
+    "storyboard",
+    "superpause",
+    "tagin",
+    "tagout",
+    "targetbind",
+    "text",
+    "transformclsn",
+    "transformsprite",
+    "victoryquote",
+    "zoom",
 ];
 
 /// Parameters pre-compiled for each implemented controller. Returns `None`
@@ -223,17 +307,17 @@ impl StateTable {
             }
             table.states.insert(
                 entry.def.number,
-                CompiledState {
+                Arc::new(CompiledState {
                     def: entry.def.clone(),
                     controllers,
-                },
+                }),
             );
         }
         Ok(table)
     }
 
     pub fn get(&self, number: i32) -> Option<&CompiledState> {
-        self.states.get(&number)
+        self.states.get(&number).map(Arc::as_ref)
     }
 }
 
@@ -312,6 +396,24 @@ fn param_f32(
     ch: &CharState,
 ) -> Result<Option<f32>, EvalError> {
     Ok(param(ctrl, name, ch)?.map(|v| v.as_f32()))
+}
+
+/// Raw (non-expression) integer parameter, used by auxiliary controllers.
+fn raw_i32(ctrl: &CompiledController, name: &str) -> Option<i32> {
+    ctrl.raw_params
+        .get(name)
+        .and_then(|s| s.trim().parse::<i32>().ok())
+}
+
+fn raw_f32(ctrl: &CompiledController, name: &str) -> Option<f32> {
+    ctrl.raw_params
+        .get(name)
+        .and_then(|s| s.trim().parse::<f32>().ok())
+}
+
+/// First present raw parameter among `names`.
+fn first_raw<'a>(ctrl: &'a CompiledController, names: &[&str]) -> Option<&'a String> {
+    names.iter().find_map(|n| ctrl.raw_params.get(*n))
 }
 
 /// Executes one compiled controller on `ch` when its triggers pass.
@@ -634,10 +736,10 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             let x = param_i32(ctrl, "x", ch)?.unwrap_or(1) != 0;
             let y = param_i32(ctrl, "y", ch)?.unwrap_or(1) != 0;
             if x {
-                ch.vel[0] = 0.0;
+                ch.vel[0] = ch.hit_vel[0];
             }
             if y {
-                ch.vel[1] = 0.0;
+                ch.vel[1] = ch.hit_vel[1];
             }
             Ok(ExecResult::Executed)
         }
@@ -678,9 +780,17 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         "depth" => Ok(ExecResult::Executed), // z-depth is not modelled in the 2D loop yet
         "varrandom" => {
             let v = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let range = param_i32(ctrl, "range", ch)?.unwrap_or(1).max(1);
+            let literal: Vec<i32> = ctrl.raw_params.get("range").map_or_else(Vec::new, |raw| {
+                raw.split(',')
+                    .filter_map(|p| p.trim().parse().ok())
+                    .collect()
+            });
+            let (min, max) = match literal[..] {
+                [min, max] => (min, max),
+                _ => (0, param_i32(ctrl, "range", ch)?.unwrap_or(1000)),
+            };
             let mut rng = ikemen_core::Rng::new(ch.var_seed);
-            let r = rng.rand(0, range - 1);
+            let r = rng.rand(min, max.max(min));
             ch.var_seed = rng.seed();
             if let Ok(i) = usize::try_from(v) {
                 if let Some(slot) = ch.vars.get_mut(i) {
@@ -745,6 +855,117 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             if let (Some(s), Some(d)) = (pair("source"), pair("dest")) {
                 ch.pal_remap = Some((s, d));
             }
+            Ok(ExecResult::Executed)
+        }
+        "afterimagetime" => {
+            ch.ext.afterimage_time = raw_i32(ctrl, "value").unwrap_or(0);
+            Ok(ExecResult::Executed)
+        }
+        "angledraw" => {
+            ch.ext.angle_draw = true;
+            Ok(ExecResult::Executed)
+        }
+        "appendtoclipboard" | "displaytoclipboard" | "printtoconsole" | "dialogue" | "text" => {
+            if let Some(v) = first_raw(ctrl, &["value", "text", "msg", "caption"]) {
+                ch.ext.clipboard.push(v.clone());
+            }
+            Ok(ExecResult::Executed)
+        }
+        "clearclipboard" => {
+            ch.ext.clipboard.clear();
+            Ok(ExecResult::Executed)
+        }
+        "destroyself" => {
+            ch.ext.destroy = true;
+            Ok(ExecResult::Executed)
+        }
+        "envshake" | "fallenvshake" => {
+            ch.ext.env_shake = raw_i32(ctrl, "time")
+                .or_else(|| raw_i32(ctrl, "value"))
+                .unwrap_or(0);
+            Ok(ExecResult::Executed)
+        }
+        "hitby" => {
+            if let Some(v) = first_raw(ctrl, &["value"]) {
+                ch.ext.hit_by.push(v.clone());
+            }
+            Ok(ExecResult::Executed)
+        }
+        "nothitby" => {
+            if let Some(v) = first_raw(ctrl, &["value"]) {
+                ch.ext.not_hit_by.push(v.clone());
+            }
+            Ok(ExecResult::Executed)
+        }
+        "pause" => {
+            ch.ext.pause = raw_i32(ctrl, "time")
+                .or_else(|| raw_i32(ctrl, "value"))
+                .unwrap_or(0);
+            Ok(ExecResult::Executed)
+        }
+        "superpause" => {
+            ch.ext.super_pause = raw_i32(ctrl, "time")
+                .or_else(|| raw_i32(ctrl, "value"))
+                .unwrap_or(0);
+            Ok(ExecResult::Executed)
+        }
+        "zoom" => {
+            ch.ext.zoom = raw_f32(ctrl, "value").unwrap_or(1.0);
+            Ok(ExecResult::Executed)
+        }
+        "mapset" => {
+            if let Some(key) = first_raw(ctrl, &["map", "name"]) {
+                let key = key.trim().trim_matches('"').to_string();
+                ch.ext.map.insert(key, raw_i32(ctrl, "value").unwrap_or(0));
+            }
+            Ok(ExecResult::Executed)
+        }
+        "mapreset" => {
+            ch.ext.map.clear();
+            Ok(ExecResult::Executed)
+        }
+        "playsnd" => {
+            if let Some(v) = first_raw(ctrl, &["value"]) {
+                let mut it = v.split(',').filter_map(|p| p.trim().parse::<i32>().ok());
+                if let (Some(g), Some(n)) = (it.next(), it.next()) {
+                    ch.ext.sound = Some((g, n));
+                }
+            }
+            Ok(ExecResult::Executed)
+        }
+        "stopsnd" => {
+            ch.ext.sound = None;
+            Ok(ExecResult::Executed)
+        }
+        "bindtoparent" | "bindtoroot" | "bindtotarget" => {
+            ch.ext.bind_to = Some(match ctrl.name.as_str() {
+                "bindtoparent" => -1,
+                "bindtoroot" => -2,
+                _ => -3,
+            });
+            Ok(ExecResult::Executed)
+        }
+        "assertcommand" | "assertinput" | "assertanalogvector" => {
+            let label = first_raw(ctrl, &["command", "value", "name"])
+                .cloned()
+                .unwrap_or_else(|| ctrl.name.clone());
+            ch.ext.asserts.push(label);
+            Ok(ExecResult::Executed)
+        }
+        "explod" | "helper" | "projectile" | "makedust" | "gamemakeanim" | "createplatform" => {
+            ch.ext.spawns.push(ctrl.name.clone());
+            Ok(ExecResult::Executed)
+        }
+        "victoryquote" => {
+            ch.ext.custom.push(format!(
+                "victoryquote:{}",
+                raw_i32(ctrl, "value").unwrap_or(0)
+            ));
+            Ok(ExecResult::Executed)
+        }
+        other if SUPPORTED_CONTROLLERS.contains(&other) => {
+            // Recognised controller whose subsystem is not simulated yet.
+            ch.ext.custom.push(other.to_string());
             Ok(ExecResult::Executed)
         }
         _ => Ok(ExecResult::Unsupported),
@@ -1119,6 +1340,11 @@ impl Sim {
         let state_no = self.chars[i].state.no;
         let state = self.state_table_for(i).states.get(&state_no).cloned();
         if let Some(state) = state {
+            // PosFreeze, PlayerPush and ScreenBound only last for the tick
+            // that sets them.
+            self.chars[i].pos_freeze = false;
+            self.chars[i].push_enabled = true;
+            self.chars[i].screen_bound = true;
             if self.chars[i].state.ps.len() < state.controllers.len() {
                 self.chars[i].state.ps.resize(state.controllers.len(), 0);
             }
@@ -1285,7 +1511,9 @@ impl Sim {
             }
         }
         for ch in &mut self.chars {
-            ch.pos[0] = ch.pos[0].clamp(left, right);
+            if ch.screen_bound {
+                ch.pos[0] = ch.pos[0].clamp(left, right);
+            }
         }
         for a in 0..self.chars.len() {
             for b in a + 1..self.chars.len() {
@@ -1293,6 +1521,8 @@ impl Sim {
                 let dx = pb[0] - pa[0];
                 let overlap = PUSH_WIDTH - dx.abs();
                 if overlap <= 0.0
+                    || !self.chars[a].push_enabled
+                    || !self.chars[b].push_enabled
                     || (pa[1] - pb[1]).abs() >= PUSH_HEIGHT
                     || self.chars[a].life <= 0
                     || self.chars[b].life <= 0
@@ -1400,6 +1630,7 @@ impl Sim {
                 def.anim_no = hit_state;
                 def.anim_time = 0;
                 def.vel = [facing * def.facing * hit_vel[0], hit_vel[1]];
+                def.hit_vel = def.vel;
                 def.hitdef = None;
                 def.hitstun = hd.hittime;
                 def.hitpause = hd.pause_defender;
@@ -1419,8 +1650,8 @@ fn run_target_controller(
 ) -> Result<ExecResult, EvalError> {
     let id = param_i32(ctrl, "id", &chars[i])?;
     let matches = |t: usize| match id {
-        Some(id) => t as i32 + 1 == id,
-        None => true,
+        Some(id) if id >= 0 => t as i32 + 1 == id,
+        _ => true,
     };
     match ctrl.name.as_str() {
         "targetadd" => {
