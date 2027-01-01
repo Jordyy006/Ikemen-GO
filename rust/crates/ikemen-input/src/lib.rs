@@ -133,6 +133,31 @@ impl CommandBuffer {
         self.frames.push(pad);
     }
 
+    /// Detects a second rising edge of a direction within the given
+    /// interval. Used by M.U.G.E.N's built-in double-tap run controls.
+    pub fn double_tap_forward(&self, max_gap: usize) -> bool {
+        self.double_tap(true, max_gap)
+    }
+
+    pub fn double_tap_back(&self, max_gap: usize) -> bool {
+        self.double_tap(false, max_gap)
+    }
+
+    fn double_tap(&self, forward: bool, max_gap: usize) -> bool {
+        if self.frames.len() < 3 {
+            return false;
+        }
+        let held = |pad: &PadState| if forward { pad.right } else { pad.left };
+        let last = self.frames.len() - 1;
+        if !held(&self.frames[last]) || held(&self.frames[last - 1]) {
+            return false;
+        }
+        let first = last.saturating_sub(max_gap.max(1));
+        (first..last - 1).rev().any(|index| {
+            held(&self.frames[index]) && !held(&self.frames[index.saturating_sub(1)])
+        })
+    }
+
     /// Greedy backwards match: the command tokens must appear in order inside
     /// the last `def.time` frames (repeated frames are allowed).
     pub fn matches(&self, def: &CommandDef) -> bool {
@@ -289,6 +314,17 @@ time = 15
         for token in ["a", "b", "c", "x", "y", "z", "s", "d", "w", "m"] {
             assert!(token_held(token, &pad), "token {token}");
         }
+    }
+
+    #[test]
+    fn detects_double_tap_forward_and_back() {
+        let mut buf = CommandBuffer::new(30);
+        buf.push(PadState::default());
+        buf.push(PadState { right: true, ..PadState::default() });
+        buf.push(PadState::default());
+        buf.push(PadState { right: true, ..PadState::default() });
+        assert!(buf.double_tap_forward(10));
+        assert!(!buf.double_tap_back(10));
     }
 
     #[test]
