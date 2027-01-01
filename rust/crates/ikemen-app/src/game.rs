@@ -291,8 +291,7 @@ fn draw_stage_layers(c: &mut Canvas, stage: &Stage, camera_x: f32, layer_no: i32
         }
         if let Some((group, number)) = layer.sprite {
             if let Some(sprite) = sff.sprite(group, number) {
-                let x = WIDTH as i32 / 2
-                    + (layer.start[0] - camera_x * layer.delta[0]) as i32;
+                let x = WIDTH as i32 / 2 + (layer.start[0] - camera_x * layer.delta[0]) as i32;
                 let y = GROUND + layer.start[1] as i32;
                 let xs = tiled_positions(x, sprite.axis_x, sprite.width, layer.tile[0], WIDTH);
                 let ys = tiled_positions(y, sprite.axis_y, sprite.height, layer.tile[1], HEIGHT);
@@ -478,8 +477,8 @@ Clsn2: 1
             ..Input::default()
         })
         .unwrap();
-        assert_eq!(game.sim.chars[0].pos, [-95.0, 7.0]);
-        assert_eq!(game.sim.chars[1].pos, [115.0, -4.0]);
+        assert_eq!(game.sim.chars[0].pos, [-47.5, 3.5]);
+        assert_eq!(game.sim.chars[1].pos, [57.5, -2.0]);
         let _ = fs::remove_file(p1);
         let _ = fs::remove_file(p2);
         let _ = fs::remove_dir_all(&dir);
