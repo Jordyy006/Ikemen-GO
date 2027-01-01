@@ -740,9 +740,11 @@ type Renderer_D3D11 struct {
 	modelDSS       unsafe.Pointer
 	modelRaster    unsafe.Pointer
 	modelInPass    bool
-	modelDrawCount uint64
+	modelDrawCount  uint64
 	modelPackLogged bool
-	modelFirstPos [3]float32
+	modelFirstPos   [3]float32
+	modelPackCache  map[d3dModelPackKey]unsafe.Pointer
+	modelCurrentVB  unsafe.Pointer
 }
 
 func newD3D11Renderers() (Renderer, FontRenderer) {

@@ -590,6 +590,11 @@ func (r *Renderer_D3D11) releaseModelPipeline() {
 		r.modelIB[i] = nil
 		r.modelIBCap[i] = 0
 	}
+	for _, vb := range r.modelPackCache {
+		d3dRelease(vb)
+	}
+	r.modelPackCache = nil
+	r.modelCurrentVB = nil
 	d3dRelease(r.modelPackedVB)
 	r.modelPackedVB = nil
 	r.modelPackedCap = 0
@@ -985,6 +990,12 @@ func (r *Renderer_D3D11) SetModelVertexData(bufferIndex uint32, values []byte) {
 	if bufferIndex >= 2 {
 		return
 	}
+	// New model geometry: drop the packed vertex-buffer cache.
+	for _, vb := range r.modelPackCache {
+		d3dRelease(vb)
+	}
+	r.modelPackCache = make(map[d3dModelPackKey]unsafe.Pointer)
+	r.modelCurrentVB = nil
 	r.modelVBData[bufferIndex] = values
 	need := len(values)
 	if need == 0 {
@@ -1023,8 +1034,49 @@ func (r *Renderer_D3D11) SetModelIndexData(bufferIndex uint32, values ...uint32)
 
 // buildModelVertexBuffer repacks the current primitive's SoA vertex arrays
 // into the interleaved dynamic vertex buffer expected by the input layout.
+type d3dModelPackKey struct {
+	buf    uint32
+	offset uint32
+	verts  uint32
+	flags  uint32
+}
+
+// buildModelVertexBuffer returns (and caches) an interleaved vertex buffer
+// for the current primitive. The primitive's SoA blob never changes after
+// load, so the pack+upload happens once per primitive instead of per draw.
 func (r *Renderer_D3D11) buildModelVertexBuffer(numVertices, vertAttrOffset uint32, useUV, useNormal, useTangent, useVertColor, useJoint0, useJoint1, useOutlineAttribute bool) {
+	r.modelCurrentVB = nil
 	if numVertices == 0 || r.modelActiveBuf >= 2 {
+		return
+	}
+	var fl uint32
+	if useUV {
+		fl |= 1 << 0
+	}
+	if useNormal {
+		fl |= 1 << 1
+	}
+	if useTangent {
+		fl |= 1 << 2
+	}
+	if useVertColor {
+		fl |= 1 << 3
+	}
+	if useJoint0 {
+		fl |= 1 << 4
+	}
+	if useJoint1 {
+		fl |= 1 << 5
+	}
+	if useOutlineAttribute {
+		fl |= 1 << 6
+	}
+	key := d3dModelPackKey{buf: r.modelActiveBuf, offset: vertAttrOffset, verts: numVertices, flags: fl}
+	if r.modelPackCache == nil {
+		r.modelPackCache = make(map[d3dModelPackKey]unsafe.Pointer)
+	}
+	if vb, ok := r.modelPackCache[key]; ok {
+		r.modelCurrentVB = vb
 		return
 	}
 	data := r.modelVBData[r.modelActiveBuf]
@@ -1033,25 +1085,7 @@ func (r *Renderer_D3D11) buildModelVertexBuffer(numVertices, vertAttrOffset uint
 	if len(data) == 0 || int(vertAttrOffset) >= len(data) {
 		return
 	}
-	if r.modelPackedVB == nil || r.modelPackedCap < need {
-		d3dRelease(r.modelPackedVB)
-		capSize := need
-		if capSize < 64*1024 {
-			capSize = 64 * 1024
-		}
-		r.modelPackedVB = r.createBuffer(uint32(capSize), d3dUsageDynamic, d3dBindVertexBuffer, d3dCPUAccessWrite)
-		if r.modelPackedVB == nil {
-			return
-		}
-		r.modelPackedCap = capSize
-	}
-	var mapped d3dMappedSubresource
-	hr, _, _ := syscall.SyscallN(r.ctx.Vtbl.Map, r.ctxPtr(), uintptr(r.modelPackedVB), 0,
-		uintptr(d3dMapWriteDiscard), 0, uintptr(unsafe.Pointer(&mapped)))
-	if !hrOK(hr) || mapped.PData == 0 {
-		return
-	}
-	out := unsafe.Slice((*d3dModelVertex)(unsafe.Pointer(mapped.PData)), n)
+	out := make([]d3dModelVertex, n)
 	// Offsets are in bytes from vertAttrOffset; each array is [comps][n].
 	base := int(vertAttrOffset)
 	step := func(comps int) int {
@@ -1060,9 +1094,9 @@ func (r *Renderer_D3D11) buildModelVertexBuffer(numVertices, vertAttrOffset uint
 		return c
 	}
 	// SoA array at byte offset off: component c of vertex i is at off+(i+c*n)*4.
-	pull := func(off, i, comps int) (out [4]float32) {
+	pull := func(off, i, comps int) (dst [4]float32) {
 		for c := 0; c < comps; c++ {
-			out[c] = *(*float32)(unsafe.Pointer(&data[off+(i+c*n)*4]))
+			dst[c] = *(*float32)(unsafe.Pointer(&data[off+(i+c*n)*4]))
 		}
 		return
 	}
@@ -1100,7 +1134,6 @@ func (r *Renderer_D3D11) buildModelVertexBuffer(numVertices, vertAttrOffset uint
 	_ = offID
 	for i := 0; i < n; i++ {
 		v := &out[i]
-		*v = d3dModelVertex{} // defaults: zero, color black (overwritten below if present)
 		p := pull(offPos, i, 3)
 		v.Pos = [3]float32{p[0], p[1], p[2]}
 		if useUV {
@@ -1134,14 +1167,21 @@ func (r *Renderer_D3D11) buildModelVertexBuffer(numVertices, vertAttrOffset uint
 	if !r.modelPackLogged && n > 0 {
 		r.modelPackLogged = true
 		r.modelFirstPos = out[0].Pos
-		LogMessage("[D3D11] model pack: dataLen=%d off=%d n=%d v0.pos=(%.3f,%.3f,%.3f) v0.uv=(%.3f,%.3f) v0.color=(%.2f,%.2f,%.2f,%.2f) flags=(uv=%v nrm=%v tan=%v col=%v j0=%v j1=%v out=%v)",
+		LogMessage("[D3D11] model pack: dataLen=%d off=%d n=%d v0.pos=(%.3f,%.3f,%.3f) v0.uv=(%.3f,%.3f) flags=(uv=%v nrm=%v tan=%v col=%v j0=%v j1=%v out=%v)",
 			len(data), vertAttrOffset, n, out[0].Pos[0], out[0].Pos[1], out[0].Pos[2],
-			out[0].UV[0], out[0].UV[1], out[0].Color[0], out[0].Color[1], out[0].Color[2], out[0].Color[3],
+			out[0].UV[0], out[0].UV[1],
 			useUV, useNormal, useTangent, useVertColor, useJoint0, useJoint1, useOutlineAttribute)
 	}
-	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.modelPackedVB), 0)
+	vb := r.createBuffer(uint32(need), d3dUsageDefault, d3dBindVertexBuffer, 0)
+	if vb == nil {
+		return
+	}
+	box := d3dBox{Right: uint32(need), Bottom: 1, Back: 1}
+	syscall.SyscallN(r.ctx.Vtbl.UpdateSubresource, r.ctxPtr(), uintptr(vb), 0,
+		uintptr(unsafe.Pointer(&box)), uintptr(unsafe.Pointer(&out[0])), 0, 0)
+	r.modelPackCache[key] = vb
+	r.modelCurrentVB = vb
 }
-
 func (r *Renderer_D3D11) uploadModelCB() {
 	if !r.modelCBDirty || r.modelCB == nil {
 		return
@@ -1163,7 +1203,7 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 		return
 	}
 	ib := r.modelIB[r.modelActiveBuf]
-	vb := r.modelPackedVB
+	vb := r.modelCurrentVB
 	if ib == nil || vb == nil {
 		return
 	}
