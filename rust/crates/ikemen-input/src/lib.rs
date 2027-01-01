@@ -91,7 +91,21 @@ pub fn token_held(tok: &str, pad: &PadState) -> bool {
 }
 
 fn is_button_token(tok: &str) -> bool {
-    matches!(tok, "a" | "b" | "c" | "x" | "y" | "z" | "s" | "d" | "w" | "m")
+    matches!(tok.strip_prefix('/').or_else(|| tok.strip_prefix('~')).unwrap_or(tok),
+        "a" | "b" | "c" | "x" | "y" | "z" | "s" | "d" | "w" | "m")
+}
+
+/// Evaluates release (`~`) and held (`/`) modifiers using adjacent frames.
+fn token_matches(tok: &str, current: &PadState, previous: Option<&PadState>) -> bool {
+    if let Some(inner) = tok.strip_prefix('~') {
+        return !token_held(inner, current)
+            && previous.is_some_and(|pad| token_held(inner, pad));
+    }
+    if let Some(inner) = tok.strip_prefix('/') {
+        return token_held(inner, current)
+            && previous.is_some_and(|pad| token_held(inner, pad));
+    }
+    token_held(tok, current)
 }
 
 /// Sliding window of the most recent pad frames, used to match [`CommandDef`]
@@ -129,12 +143,13 @@ impl CommandBuffer {
         let window = (def.time.max(1) as usize).min(len);
         let min_fi = len - window;
         let last = def.tokens.last().expect("non-empty command");
+        let previous = len.checked_sub(2).map(|index| &self.frames[index]);
         // A command is not allowed to remain latched from an old direction or
         // button sequence after the final token has been released.
-        if !token_held(last, &self.frames[len - 1]) {
+        if !token_matches(last, &self.frames[len - 1], previous) {
             return false;
         }
-        if is_button_token(last) && len > 1 && token_held(last, &self.frames[len - 2]) {
+        if is_button_token(last) && previous.is_some_and(|pad| token_held(last, pad)) {
             return false;
         }
         let mut fi = len - 1;
@@ -143,8 +158,9 @@ impl CommandBuffer {
             if fi == min_fi {
                 return false;
             }
+            let previous = fi.checked_sub(1).map(|index| &self.frames[index]);
             fi -= 1;
-            if token_held(&def.tokens[ti - 1], &self.frames[fi]) {
+            if token_matches(&def.tokens[ti - 1], &self.frames[fi], previous) {
                 ti -= 1;
             }
         }
@@ -269,6 +285,31 @@ time = 15
         for token in ["a", "b", "c", "x", "y", "z", "s", "d", "w", "m"] {
             assert!(token_held(token, &pad), "token {token}");
         }
+    }
+
+    #[test]
+    fn supports_release_and_hold_command_modifiers() {
+        let release = CommandDef {
+            name: "release".into(),
+            tokens: vec!["~D".into()],
+            time: 5,
+            buffer_time: 1,
+        };
+        let hold = CommandDef {
+            name: "hold".into(),
+            tokens: vec!["/a".into()],
+            time: 5,
+            buffer_time: 1,
+        };
+        let mut buf = CommandBuffer::new(10);
+        buf.push(PadState { down: true, ..PadState::default() });
+        buf.push(PadState::default());
+        assert!(buf.matches(&release));
+
+        let mut held = CommandBuffer::new(10);
+        held.push(PadState { a: true, ..PadState::default() });
+        held.push(PadState { a: true, ..PadState::default() });
+        assert!(held.matches(&hold));
     }
 
     #[test]
