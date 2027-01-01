@@ -419,9 +419,8 @@ time = 15
 
     #[test]
     fn expands_repeated_directions_into_release_and_press_steps() {
-        let commands = parse_cmd(
-            "[Command]\nname = \"double-forward\"\ncommand = F, F\ntime = 15\n",
-        );
+        let commands =
+            parse_cmd("[Command]\nname = \"double-forward\"\ncommand = F, F\ntime = 15\n");
         assert_eq!(commands[0].tokens, vec!["F", ">~F", ">F"]);
         let mut buffer = CommandBuffer::new(10);
         buffer.push(PadState {
