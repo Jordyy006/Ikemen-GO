@@ -1,11 +1,12 @@
-//! Test window scene: characters and stage are loaded from `.def` files,
-//! nothing is hardcoded anymore.
+//! Provisional test window: character and stage assets are loaded from `.def`
+//! files, while match defaults and the simplified input/render loop remain
+//! temporary until the full screenpack runtime is ported.
 //!
 //! Usage: `ikemen-app <p1.def> <p2.def> [stage.def]`
 
 use std::path::Path;
 
-use ikemen_content::{LoadedChar, Stage};
+use ikemen_content::{LoadedChar, ScreenpackDef, Stage};
 use ikemen_input::{CommandBuffer, CommandDef, PadState};
 use ikemen_render::Canvas;
 use ikemen_sff::Sff;
@@ -29,6 +30,8 @@ pub struct Game {
     sim: Sim,
     sffs: Vec<Option<Sff>>,
     stage: Option<Stage>,
+    spawn_positions: [[f32; 2]; 2],
+    spawn_facing: [f32; 2],
     commands: Vec<CommandDef>,
     command_buffer: CommandBuffer,
     pub canvas: Canvas,
@@ -46,7 +49,62 @@ impl Game {
             Some(p) => Some(Stage::load(Path::new(p)).map_err(|e| e.to_string())?),
             None => None,
         };
+        Self::from_loaded(p1, p2, stage)
+    }
 
+    /// Starts a match from the screenpack's system.def and ordered select.def entries.
+    /// CLI indices are zero-based; stage_index=None leaves the stage unset.
+    pub fn from_screenpack(
+        system_def: &Path,
+        p1_index: usize,
+        p2_index: usize,
+        stage_index: Option<usize>,
+    ) -> Result<Self, String> {
+        let screenpack = ScreenpackDef::load(system_def).map_err(|e| e.to_string())?;
+        let resolve_character = |index: usize, player: &str| {
+            let entry = screenpack
+                .characters
+                .get(index)
+                .ok_or_else(|| format!("{player} character index {index} is out of range"))?;
+            screenpack.character_path(index).ok_or_else(|| {
+                let name = entry.definition.trim();
+                let lower = name.to_ascii_lowercase();
+                let reason = if lower.ends_with(".zip") {
+                    "ZIP character packages are not supported yet"
+                } else if matches!(lower.as_str(), "randomselect" | "dummyslot" | "skipslot") {
+                    "this is a screenpack slot, not a directly loadable character"
+                } else {
+                    "the character definition path could not be resolved"
+                };
+                format!("{player} slot {index} ({name}) cannot be loaded: {reason}")
+            })
+        };
+        let p1_path = resolve_character(p1_index, "player 1")?;
+        let p2_path = resolve_character(p2_index, "player 2")?;
+        let p1 = LoadedChar::load(&p1_path).map_err(|e| e.to_string())?;
+        let p2 = LoadedChar::load(&p2_path).map_err(|e| e.to_string())?;
+        let stage = stage_index
+            .map(|index| screenpack.load_stage(index).map_err(|e| e.to_string()))
+            .transpose()?;
+        Self::from_loaded(p1, p2, stage)
+    }
+
+    fn from_loaded(p1: LoadedChar, p2: LoadedChar, stage: Option<Stage>) -> Result<Self, String> {
+        let (spawn_positions, spawn_facing) = stage
+            .as_ref()
+            .map(|stage| {
+                let local_scale = WIDTH as f32 / stage.localcoord[0].max(1) as f32;
+                (
+                    stage.player_start.map(|position| {
+                        [
+                            position[0] as f32 * local_scale,
+                            position[1] as f32 * local_scale,
+                        ]
+                    }),
+                    stage.player_facing.map(|facing| facing as f32),
+                )
+            })
+            .unwrap_or(([[-70.0, 0.0], [70.0, 0.0]], [1.0, -1.0]));
         let mut sim = Sim::new(StateTable::default());
         let mut sffs = Vec::new();
         let mut commands = Vec::new();
@@ -55,10 +113,9 @@ impl Game {
                 commands = loaded.commands.clone();
             }
             let table = StateTable::from_cns(&loaded.cns).map_err(|e| format!("cns: {e:?}"))?;
-            let x = if i == 0 { -70.0 } else { 70.0 };
             let mut ch = CharState {
                 life: LIFE,
-                pos: [x, 0.0],
+                pos: spawn_positions[i],
                 ..CharState::default()
             };
             ch.constants
@@ -67,9 +124,7 @@ impl Game {
                 loaded.def.localcoord[0] as f32,
                 loaded.def.localcoord[1] as f32,
             ];
-            if i == 1 {
-                ch.facing = -1.0;
-            }
+            ch.facing = spawn_facing[i];
             sim.add_char_with(ch, table, loaded.anims);
             sffs.push(loaded.sff);
         }
@@ -77,6 +132,8 @@ impl Game {
             sim,
             sffs,
             stage,
+            spawn_positions,
+            spawn_facing,
             commands,
             command_buffer: CommandBuffer::new(60),
             canvas: Canvas::new(WIDTH, HEIGHT),
@@ -86,10 +143,17 @@ impl Game {
     pub fn tick(&mut self, input: Input) -> Result<(), String> {
         if input.reset {
             self.sim.start_round();
-            for (ch, x) in self.sim.chars.iter_mut().zip([-70.0, 70.0]) {
+            for (index, ch) in self.sim.chars.iter_mut().enumerate() {
+                let position = self
+                    .spawn_positions
+                    .get(index)
+                    .copied()
+                    .unwrap_or([0.0, 0.0]);
+                let facing = self.spawn_facing.get(index).copied().unwrap_or(1.0);
                 ch.life = LIFE;
-                ch.pos = [x, 0.0];
+                ch.pos = position;
                 ch.vel = [0.0, 0.0];
+                ch.facing = facing;
                 ch.ctrl = true;
             }
         }
@@ -144,34 +208,32 @@ impl Game {
         let c = &mut self.canvas;
         c.clear([24, 28, 40, 255]);
 
-        // Stage background layers (layer_no == 0) behind the characters.
+        // Draw stage back layers before the fighters. If the stage contains a
+        // drawable back layer, do not paint the demo's solid ground over it.
+        let has_stage_backdrop = self.stage.as_ref().is_some_and(|stage| {
+            stage.sff.as_ref().is_some_and(|sff| {
+                stage.layers.iter().any(|layer| {
+                    layer.layer_no == 0
+                        && layer
+                            .sprite
+                            .is_some_and(|(group, number)| sff.sprite(group, number).is_some())
+                })
+            })
+        });
         if let Some(stage) = &self.stage {
-            if let Some(sff) = &stage.sff {
-                let cam = self.sim.camera.x;
-                for layer in &stage.layers {
-                    if layer.layer_no != 0 {
-                        continue;
-                    }
-                    if let Some((g, n)) = layer.sprite {
-                        if let Some(sprite) = sff.sprite(g, n) {
-                            let x =
-                                WIDTH as i32 / 2 + layer.start[0] - (cam * layer.delta[0]) as i32;
-                            let y = GROUND + layer.start[1];
-                            c.draw_sprite(sff, sprite, x, y, false);
-                        }
-                    }
-                }
-            }
+            draw_stage_layers(c, stage, self.sim.camera.x, 0);
         }
 
-        rect(
-            c,
-            0,
-            GROUND,
-            WIDTH as i32,
-            HEIGHT as i32 - GROUND,
-            [60, 50, 40, 255],
-        );
+        if !has_stage_backdrop {
+            rect(
+                c,
+                0,
+                GROUND,
+                WIDTH as i32,
+                HEIGHT as i32 - GROUND,
+                [60, 50, 40, 255],
+            );
+        }
 
         for (i, ch) in self.sim.chars.iter().enumerate() {
             let x = WIDTH as i32 / 2 + (ch.pos[0] - self.sim.camera.x) as i32;
@@ -211,7 +273,56 @@ impl Game {
                 c.draw_anim_frame(sff, anims, e.anim_no, e.anim_time, x, y, false);
             }
         }
+
+        // Foreground stage layers cover fighters and entities, as in MUGEN.
+        if let Some(stage) = &self.stage {
+            draw_stage_layers(c, stage, self.sim.camera.x, 1);
+        }
     }
+}
+
+fn draw_stage_layers(c: &mut Canvas, stage: &Stage, camera_x: f32, layer_no: i32) {
+    let Some(sff) = &stage.sff else {
+        return;
+    };
+    for layer in &stage.layers {
+        if layer.layer_no != layer_no {
+            continue;
+        }
+        if let Some((group, number)) = layer.sprite {
+            if let Some(sprite) = sff.sprite(group, number) {
+                let x = WIDTH as i32 / 2 + (layer.start[0] - camera_x * layer.delta[0]) as i32;
+                let y = GROUND + layer.start[1] as i32;
+                let xs = tiled_positions(x, sprite.axis_x, sprite.width, layer.tile[0], WIDTH);
+                let ys = tiled_positions(y, sprite.axis_y, sprite.height, layer.tile[1], HEIGHT);
+                for &draw_x in &xs {
+                    for &draw_y in &ys {
+                        c.draw_sprite(sff, sprite, draw_x, draw_y, false);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn tiled_positions(
+    anchor: i32,
+    axis: i16,
+    sprite_size: u16,
+    enabled: bool,
+    extent: u32,
+) -> Vec<i32> {
+    let step = i32::from(sprite_size);
+    if !enabled || step == 0 {
+        return vec![anchor];
+    }
+
+    let left = anchor - i32::from(axis);
+    let first = (-left).div_euclid(step);
+    let last = (extent as i32 - 1 - left).div_euclid(step);
+    (first..=last)
+        .map(|offset| anchor + offset * step)
+        .collect()
 }
 
 fn rect(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) {
@@ -314,6 +425,76 @@ Clsn2: 1
         assert_eq!(game.sim.chars[1].life, LIFE - 80);
         game.draw();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn starts_from_screenpack_character_and_stage_indices() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-screenpack-game-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let chars_dir = dir.join("chars");
+        let p1 = write_char(&chars_dir, "p1");
+        let p2 = write_char(&chars_dir, "p2");
+        fs::write(
+            dir.join("system.def"),
+            "[Files]\nselect = select.def\nfight = fight.def\n",
+        )
+        .unwrap();
+        fs::write(dir.join("fight.def"), "[Files]\n").unwrap();
+        fs::create_dir_all(dir.join("data")).unwrap();
+        fs::write(dir.join("data/common.const"), "").unwrap();
+        fs::create_dir_all(dir.join("data/stages")).unwrap();
+        fs::write(
+            dir.join("select.def"),
+            format!(
+                "[Characters]\n{}\n{}\n[ExtraStages]\nstages/test\n",
+                p1.replace('\\', "/"),
+                p2.replace('\\', "/")
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("data/stages/test.def"),
+            "[Info]\nname = Screenpack Test\n[StageInfo]\nlocalcoord = 640, 480\n[PlayerInfo]\np1startx = -95\np1starty = 7\np1facing = 1\np2startx = 115\np2starty = -4\np2facing = -1\n",
+        )
+        .unwrap();
+
+        let mut game = Game::from_screenpack(&dir.join("system.def"), 0, 1, Some(0)).unwrap();
+        assert_eq!(game.sim.chars.len(), 2);
+        assert_eq!(game.stage.as_ref().unwrap().name, "Screenpack Test");
+        assert_eq!(game.sim.chars[0].pos, [-47.5, 3.5]);
+        assert_eq!(game.sim.chars[1].pos, [57.5, -2.0]);
+        assert_eq!(game.sim.chars[0].facing, 1.0);
+        assert_eq!(game.sim.chars[1].facing, -1.0);
+
+        game.sim.chars[0].pos = [500.0, 500.0];
+        game.sim.chars[1].pos = [-500.0, -500.0];
+        game.tick(Input {
+            reset: true,
+            ..Input::default()
+        })
+        .unwrap();
+        assert_eq!(game.sim.chars[0].pos, [-47.5, 3.5]);
+        assert_eq!(game.sim.chars[1].pos, [57.5, -2.0]);
+        let _ = fs::remove_file(p1);
+        let _ = fs::remove_file(p2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tiled_positions_repeat_from_sprite_axis_across_viewport() {
+        assert_eq!(
+            tiled_positions(0, 0, 100, true, 320),
+            vec![0, 100, 200, 300]
+        );
+        assert_eq!(tiled_positions(10, 0, 100, false, 320), vec![10]);
+        assert_eq!(
+            tiled_positions(0, 10, 100, true, 320),
+            vec![0, 100, 200, 300]
+        );
     }
 
     #[test]

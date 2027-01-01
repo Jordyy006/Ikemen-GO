@@ -172,13 +172,13 @@ pub enum Stmt {
     If {
         branches: Vec<(String, Vec<Stmt>)>,
         else_body: Vec<Stmt>,
-        persistent: i32,
+        persistent: Option<i32>,
         ignore_hit_pause: Option<bool>,
     },
     Ctrl {
         name: String,
         params: Vec<(String, String)>,
-        persistent: i32,
+        persistent: Option<i32>,
         ignore_hit_pause: Option<bool>,
         line: usize,
     },
@@ -336,7 +336,8 @@ impl<'a> Parser<'a> {
             params.insert(&key.to_ascii_lowercase(), join_tokens(&value));
         }
         self.warnings.append(&mut p.warnings);
-        let number = resolve_state_number(&join_tokens(&number_toks), constants);
+        let number = resolve_state_number(&join_tokens(&number_toks), constants)
+            .map_err(|message| ZssError::Syntax { line, message })?;
         // Parse the block body.
         let stmts = self.parse_stmts(false)?;
         Ok(Item::State {
@@ -397,7 +398,7 @@ impl<'a> Parser<'a> {
             }
             let line = self.line();
             // Optional `persistent(n)` and `ignoreHitPause` prefixes on `if`.
-            let mut persistent = 1;
+            let mut persistent = None;
             let mut ignore_hit_pause = None;
             loop {
                 // `ignoreHitPause if ...` is a prefix; a bare `ignoreHitPause{...}`
@@ -416,7 +417,7 @@ impl<'a> Parser<'a> {
                     self.expect_op("(")?;
                     let n = join_tokens(&self.take_until(&[")"]));
                     self.expect_op(")")?;
-                    persistent = n.trim().parse().unwrap_or(1);
+                    persistent = Some(n.trim().parse().unwrap_or(1));
                 } else {
                     break;
                 }
@@ -568,7 +569,7 @@ impl<'a> Parser<'a> {
 
     fn parse_if(
         &mut self,
-        persistent: i32,
+        persistent: Option<i32>,
         ignore_hit_pause: Option<bool>,
     ) -> Result<Stmt, ZssError> {
         let mut branches = Vec::new();
@@ -671,22 +672,27 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn resolve_state_number(src: &str, constants: &BTreeMap<String, f32>) -> i32 {
-    // `join_tokens` inserts spaces between tokens (`const ( StateFoo )`), so
-    // compact before matching `const(...)` or `+1`.
+fn resolve_state_number(src: &str, constants: &BTreeMap<String, f32>) -> Result<i32, String> {
+    // `join_tokens` inserts spaces between tokens, so compact before matching.
     let compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
     let lower = compact.to_ascii_lowercase();
     // StateDef +1 is the special internal state -10 in Go's scanStateDef.
     if lower == "+1" {
-        return -10;
+        return Ok(-10);
     }
     if let Some(inner) = lower
         .strip_prefix("const(")
         .and_then(|v| v.strip_suffix(')'))
     {
-        return constants.get(inner).copied().unwrap_or(0.0) as i32;
+        return constants
+            .get(inner)
+            .copied()
+            .map(|value| value as i32)
+            .ok_or_else(|| format!("unknown StateDef constant '{}'", inner));
     }
-    compact.parse().unwrap_or(0)
+    compact
+        .parse()
+        .map_err(|_| format!("invalid StateDef number '{}'", src))
 }
 
 fn and_expr(a: Expr, b: Expr) -> Expr {
@@ -902,6 +908,13 @@ impl ZssCompiler {
                     persistent: p,
                     ignore_hit_pause,
                 } => {
+                    // A nested block inherits its parent's controller flags unless
+                    // it explicitly overrides them. The parser stores defaults
+                    // (persistent = 1, ignore_hit_pause = None) on each nested
+                    // statement, so passing those values through directly would
+                    // accidentally clear an outer prefix.
+                    let nested_persistent = p.unwrap_or(persistent);
+                    let nested_ignore_hit_pause = ihp.or(*ignore_hit_pause);
                     let mut prior_false = Expr::Int(1);
                     for (src, body) in branches {
                         let c = self.parse_expr(src, 0);
@@ -910,8 +923,8 @@ impl ZssCompiler {
                         self.lower_stmts(
                             body,
                             active,
-                            *p,
-                            *ignore_hit_pause,
+                            nested_persistent,
+                            nested_ignore_hit_pause,
                             out,
                             depth,
                             constants,
@@ -923,8 +936,8 @@ impl ZssCompiler {
                         self.lower_stmts(
                             else_body,
                             active,
-                            *p,
-                            *ignore_hit_pause,
+                            nested_persistent,
+                            nested_ignore_hit_pause,
                             out,
                             depth,
                             constants,
@@ -953,7 +966,7 @@ impl ZssCompiler {
                             source: format!("zss:{line}"),
                         }],
                         params: ini,
-                        persistent: if *p == 1 { persistent } else { *p },
+                        persistent: p.unwrap_or(persistent),
                         ignore_hit_pause: ihp.or(*ignore_hit_pause),
                         source: format!("zss:{line} {name}"),
                     });
@@ -1184,4 +1197,70 @@ fn parse_call_expr(src: &str) -> Option<(String, Vec<String>)> {
 /// function definitions.
 pub fn compile(text: &str, constants: &BTreeMap<String, f32>) -> Result<CnsFile, ZssError> {
     ZssCompiler::new().compile_file(text, constants)
+}
+
+/// Regression tests for inherited ZSS block flags.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_if_inherits_persistent_and_ignore_hit_pause() {
+        let mut compiler = ZssCompiler::new();
+        let file = compiler
+            .compile_file(
+                "[StateDef 0]\nignoreHitPause persistent(5) if 1 {\n    if 1 {\n        null {}\n    }\n}\n",
+                &BTreeMap::new(),
+            )
+            .expect("nested ZSS should compile");
+
+        let controller = &file.states[0].controllers[0];
+        assert_eq!(controller.persistent, 5);
+        assert_eq!(controller.ignore_hit_pause, Some(true));
+    }
+
+    #[test]
+    fn nested_if_can_override_inherited_persistent() {
+        let mut compiler = ZssCompiler::new();
+        let file = compiler
+            .compile_file(
+                "[StateDef 0]\npersistent(5) if 1 {\n    persistent(2) if 1 {\n        null {}\n    }\n}\n",
+                &BTreeMap::new(),
+            )
+            .expect("nested ZSS should compile");
+
+        assert_eq!(file.states[0].controllers[0].persistent, 2);
+    }
+
+    #[test]
+    fn nested_if_can_explicitly_reset_inherited_persistent_to_one() {
+        let mut compiler = ZssCompiler::new();
+        let file = compiler
+            .compile_file(
+                r#"[StateDef 0]
+persistent(5) if 1 {
+    persistent(1) if 1 {
+        null {}
+    }
+}
+"#,
+                &BTreeMap::new(),
+            )
+            .expect("nested ZSS should compile");
+
+        assert_eq!(file.states[0].controllers[0].persistent, 1);
+    }
+
+    #[test]
+    fn unknown_statedef_constant_is_warned_and_skipped() {
+        let mut compiler = ZssCompiler::new();
+        let file = compiler
+            .compile_file("[StateDef const(MISSING)]\nnull {}\n", &BTreeMap::new())
+            .expect("invalid blocks are skipped with a warning");
+        assert!(file.states.is_empty());
+        assert!(compiler
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("unknown StateDef constant")));
+    }
 }

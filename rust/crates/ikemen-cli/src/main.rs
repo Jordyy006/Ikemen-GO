@@ -223,7 +223,7 @@ fn cmd_stage_info(path: Option<&String>) -> Result<(), String> {
     }
     for layer in stage.layers.iter().take(20) {
         println!(
-            "  [{}] sprite={:?} start={:?} delta={:?} tile={}",
+            "  [{}] sprite={:?} start={:?} delta={:?} tile={:?}",
             layer.name, layer.sprite, layer.start, layer.delta, layer.tile
         );
     }

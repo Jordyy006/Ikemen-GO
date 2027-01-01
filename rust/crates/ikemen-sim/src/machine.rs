@@ -336,13 +336,20 @@ impl StateTable {
                     persistent: ctrl.persistent,
                 });
             }
-            table.states.insert(
-                entry.def.number,
-                Arc::new(CompiledState {
-                    def: entry.def.clone(),
-                    controllers,
-                }),
-            );
+            let number = entry.def.number;
+            let compiled = Arc::new(CompiledState {
+                def: entry.def.clone(),
+                controllers,
+            });
+            match table.states.entry(number) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(compiled);
+                }
+                // File boundaries and negative-state merging are handled
+                // by CnsFile::merge_file before bytecode compilation. Any
+                // remaining duplicate is therefore first-definition-wins.
+                std::collections::hash_map::Entry::Occupied(_) => {}
+            }
         }
         Ok(table)
     }
