@@ -1241,7 +1241,8 @@ mod tests {
     fn unknown_statedef_constant_is_an_error() {
         let mut compiler = ZssCompiler::new();
         let error = compiler
-            .compile_file("[StateDef const(MISSING)]\\nnull {}\\n", &BTreeMap::new())
+            .compile_file("[StateDef const(MISSING)]\nnull {}\n", &BTreeMap::new())
             .expect_err("unknown StateDef constants must not become state 0");
         assert!(error.to_string().contains("unknown StateDef constant"));
-    }}
+    }
+}
