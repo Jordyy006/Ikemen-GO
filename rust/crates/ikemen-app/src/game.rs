@@ -193,6 +193,18 @@ impl Game {
             rect(c, left, 10, 130, 8, [90, 20, 20, 255]);
             rect(c, left, 10, bar, 8, [240, 200, 40, 255]);
         }
+
+        // Entities (Explod / Helper / Projectile) drawn with their owner's SFF/AIR.
+        for e in &self.sim.entities {
+            let anims = self.sim.char_anims[e.owner]
+                .as_ref()
+                .unwrap_or(&self.sim.anims);
+            if let Some(sff) = self.sffs.get(e.owner).and_then(|s| s.as_ref()) {
+                let x = WIDTH as i32 / 2 + (e.pos[0] - self.sim.camera.x) as i32;
+                let y = GROUND + e.pos[1] as i32;
+                c.draw_anim_frame(sff, anims, e.anim_no, e.anim_time, x, y, false);
+            }
+        }
     }
 }
 

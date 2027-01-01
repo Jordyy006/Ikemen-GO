@@ -1307,9 +1307,17 @@ impl Sim {
         }) {
             self.start_round();
         }
+        // RemoveExplod: drop the Explod entities owned by the requester.
+        for i in 0..self.chars.len() {
+            if self.chars[i].ext.values.remove("removeexplod").is_some() {
+                self.entities
+                    .retain(|e| !(e.kind == EntityKind::Explod && e.owner == i));
+            }
+        }
         self.apply_physics();
         self.push_and_clamp();
         self.resolve_hits();
+        self.resolve_projectiles();
         self.update_camera();
         self.update_round();
         self.frame += 1;
@@ -1622,6 +1630,59 @@ impl Sim {
                 self.chars[b].pos[0] = new_b;
             }
         }
+    }
+
+    /// Projectile entities hit an opponent whose Clsn2 overlaps the Clsn1 of
+    /// the entity's animation frame; the projectile is consumed on hit.
+    fn resolve_projectiles(&mut self) {
+        let n = self.chars.len();
+        for idx in 0..self.entities.len() {
+            let e = self.entities[idx].clone();
+            if e.kind != EntityKind::Projectile || e.damage <= 0 {
+                continue;
+            }
+            let atk = match self
+                .anims_for(e.owner)
+                .get(e.anim_no)
+                .and_then(|a| frame_at(a, e.anim_time))
+            {
+                Some(frame) => world_boxes(&frame.clsn1, e.pos, 1.0),
+                None => continue,
+            };
+            if atk.is_empty() {
+                continue;
+            }
+            for d in 0..n {
+                if d == e.owner || self.chars[d].life <= 0 {
+                    continue;
+                }
+                let hurt = match self.current_frame(d) {
+                    Some(frame) => {
+                        world_boxes(&frame.clsn2, self.chars[d].pos, self.chars[d].facing)
+                    }
+                    None => continue,
+                };
+                if !boxes_overlap(&atk, &hurt) {
+                    continue;
+                }
+                let off = self.chars[d].pos[0] - self.chars[e.owner].pos[0];
+                let dir = if off < 0.0 { -1.0 } else { 1.0 };
+                let def = &mut self.chars[d];
+                def.life = def.life.saturating_sub(e.damage);
+                def.state.prev_no = def.state.no;
+                def.state.no = 5000;
+                def.state.time = 0;
+                def.state.ps.clear();
+                def.anim_no = 5000;
+                def.anim_time = 0;
+                def.vel = [dir * 2.0, -4.0];
+                def.hitstun = 12;
+                def.hitpause = 3;
+                self.entities[idx].life = 0;
+                break;
+            }
+        }
+        self.entities.retain(|e| e.life != 0);
     }
 
     fn current_frame(&self, i: usize) -> Option<&AnimFrame> {

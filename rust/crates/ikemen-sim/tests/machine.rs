@@ -1129,6 +1129,40 @@ trigger1 = time = 0
 }
 
 #[test]
+fn projectile_hits_an_opponent_and_is_consumed() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, proj]
+type = Projectile
+projanim = 200
+pos = 0, -20
+vel = 0, 0
+damage = 25
+projremovetime = 50
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let mut a = CharState::default();
+    a.state.no = 1;
+    let _ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 75);
+    assert_eq!(sim.chars[ib].state.no, 5000);
+    assert!(sim.entities.is_empty()); // consumed on hit
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
