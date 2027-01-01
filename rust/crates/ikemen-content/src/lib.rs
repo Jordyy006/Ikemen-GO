@@ -926,6 +926,29 @@ mod screenpack_tests {
     }
 
     #[test]
+    fn stage_default_player_starts_scale_with_localcoord() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-stage-default-starts-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let stage_path = dir.join("wide.def");
+        fs::write(
+            &stage_path,
+            "[Info]\\nname = Wide Stage\\n[StageInfo]\\nlocalcoord = 640, 480\\n",
+        )
+        .unwrap();
+
+        let stage = Stage::load(&stage_path).unwrap();
+        assert_eq!(stage.localcoord, [640, 480]);
+        assert_eq!(stage.player_start, [[-140, 0], [140, 0]]);
+        assert_eq!(stage.player_facing, [1, -1]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn screenpack_uses_paths_declared_by_system_def() {
         static N: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
