@@ -486,6 +486,41 @@ Clsn2: 1
     }
 
     #[test]
+    fn p2_forward_is_relative_to_the_opponent_facing_direction() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-app-p2-facing-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let p1 = write_char(&dir, "p1");
+        let p2 = write_char(&dir, "p2");
+        let mut game = Game::new(&[p1, p2]).unwrap();
+        game.sim.chars[0].facing = 1.0;
+        game.sim.chars[1].facing = -1.0;
+        game.tick(Input {
+            players: [
+                PadState::default(),
+                PadState {
+                    left: true,
+                    ..PadState::default()
+                },
+            ],
+            ..Input::default()
+        })
+        .unwrap();
+        assert!(game.sim.chars[1]
+            .commands
+            .iter()
+            .any(|command| command == "holdfwd"));
+        assert!(!game.sim.chars[0]
+            .commands
+            .iter()
+            .any(|command| command == "holdfwd"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn starts_from_screenpack_character_and_stage_indices() {
         static N: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
