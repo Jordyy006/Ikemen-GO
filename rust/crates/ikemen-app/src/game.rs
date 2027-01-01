@@ -368,7 +368,7 @@ mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const TEST_CNS: &str = "\
+    const TEST_CNS: &str = r#"
 [Data]
 life = 700
 
@@ -399,7 +399,7 @@ type = ChangeState
 value = 0
 ctrl = 1
 trigger1 = time = 20
-";
+"#;
 
     const TEST_AIR: &str = "\
 [Begin Action 0]
