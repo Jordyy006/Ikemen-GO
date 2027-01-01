@@ -67,7 +67,10 @@ fn find_data_dir(dir: &Path) -> PathBuf {
     let mut cur = Some(dir);
     while let Some(d) = cur {
         let candidate = d.join("data");
-        if candidate.join("common.const").exists() || candidate.join("common1.cns.zss").exists() {
+        if ["common.const", "common1.cns", "common1.cns.zss"]
+            .iter()
+            .any(|marker| candidate.join(marker).exists())
+        {
             return candidate;
         }
         cur = d.parent();
@@ -785,6 +788,23 @@ mod tests {
 #[cfg(test)]
 mod real_def_tests {
     use super::*;
+
+    #[test]
+    fn finds_data_directory_with_plain_mugen_common1_cns() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "ikemen-data-dir-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let character_dir = root.join("chars/kfm");
+        fs::create_dir_all(&character_dir).unwrap();
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(root.join("data/common1.cns"), "[Statedef 0]\\n").unwrap();
+
+        assert_eq!(find_data_dir(&character_dir), root.join("data"));
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn reads_the_keys_real_characters_use() {
