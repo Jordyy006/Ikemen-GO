@@ -177,6 +177,12 @@ impl Game {
                 .filter(|command| self.command_buffers[index].matches(command))
                 .map(|command| command.name.clone())
                 .collect();
+            if self.command_buffers[index].double_tap_forward(10) {
+                hits.push("doubletapfwd".into());
+            }
+            if self.command_buffers[index].double_tap_back(10) {
+                hits.push("doubletapback".into());
+            }
             if pad.right {
                 hits.push("holdfwd".into());
             }
