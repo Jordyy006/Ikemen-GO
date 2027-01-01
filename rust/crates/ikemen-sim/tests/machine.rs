@@ -948,6 +948,74 @@ anim = 5000
 }
 
 #[test]
+fn hitdefattr_trigger_matches_the_last_hit_attr() {
+    let cns = "\
+[Statedef 0]
+type = S
+physics = S
+anim = 0
+
+[State 0, attack]
+type = ChangeState
+value = 200
+trigger1 = time = 1 && power > 0
+
+[Statedef 200]
+type = A
+movetype = A
+physics = S
+anim = 200
+
+[State 200, hit]
+type = HitDef
+damage = 30
+attr = S, NA
+trigger1 = time = 0
+
+[Statedef 5000]
+type = A
+anim = 5000
+
+[State 5000, attr]
+type = VarSet
+v = 3
+value = 1
+trigger1 = hitdefattr = S, NA
+";
+    let table = compiled(cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let a = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    let _ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 70);
+    assert_eq!(sim.chars[ib].last_hit_attr, "S, NA");
+    assert_eq!(sim.chars[ib].state.no, 5000);
+
+    // After the hitpause (3 ticks) the hit-state controller sees `hitdefattr = S, NA`.
+    for _ in 0..3 {
+        sim.tick().unwrap();
+    }
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].vars[3], 1);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]

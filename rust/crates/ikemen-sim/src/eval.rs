@@ -298,6 +298,31 @@ pub(crate) fn apply_call(name: &str, args: &[Value], ch: &CharState) -> Result<V
             let hit = ch.commands.iter().any(|c| c.eq_ignore_ascii_case(wanted));
             Ok(Value::Int(i32::from(hit)))
         }
+        "hitdefattr" => {
+            let Some(Value::Str(wanted)) = args.first() else {
+                return Err(EvalError::WrongArity(name.to_string()));
+            };
+            Ok(Value::Int(i32::from(attr_matches(
+                wanted,
+                &ch.last_hit_attr,
+            ))))
+        }
         _ => Err(EvalError::UnknownFunction(name.to_string())),
     }
+}
+
+/// `hitdefattr` comparison: `"S, NA"` matches `"S,NA"` when the state-type
+/// letter and one of the attack-type letters are present.
+fn attr_matches(wanted: &str, actual: &str) -> bool {
+    let Some((ws, wa)) = wanted.split_once(',') else {
+        return false;
+    };
+    let Some((as_, aa)) = actual.split_once(',') else {
+        return false;
+    };
+    let ws = ws.trim().to_ascii_uppercase();
+    let wa = wa.trim().to_ascii_uppercase();
+    let ast = as_.trim().to_ascii_uppercase();
+    let aat = aa.trim().to_ascii_uppercase();
+    ws.chars().any(|c| ast.contains(c)) && wa.chars().any(|c| aat.contains(c))
 }

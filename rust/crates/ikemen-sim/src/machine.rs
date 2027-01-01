@@ -505,6 +505,11 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                 guardflag: flag("guardflag", "MA"),
                 air_velocity: parse_vel("air.velocity").unwrap_or([2.0, -4.0]),
                 ground_velocity: parse_vel("ground.velocity").unwrap_or([2.0, -4.0]),
+                attr: ctrl
+                    .raw_params
+                    .get("attr")
+                    .map(|s| s.trim().to_ascii_uppercase())
+                    .unwrap_or_default(),
             });
             Ok(ExecResult::Executed)
         }
@@ -1322,6 +1327,7 @@ impl Sim {
                 def.hitdef = None;
                 def.hitstun = hd.hittime;
                 def.hitpause = hd.pause_defender;
+                def.last_hit_attr = hd.attr.clone();
                 break;
             }
         }

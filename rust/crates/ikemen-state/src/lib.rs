@@ -89,6 +89,8 @@ pub struct HitDefRun {
     pub air_velocity: [f32; 2],
     /// `ground.velocity` knockback for a grounded defender.
     pub ground_velocity: [f32; 2],
+    /// `attr` (e.g. `S, NA`), uppercased and trimmed.
+    pub attr: String,
 }
 
 /// Default number of integer/fvar variables per character.
@@ -163,6 +165,8 @@ pub struct CharState {
     pub targets: Vec<usize>,
     /// Seed of the per-character PRNG used by `VarRandom`.
     pub var_seed: i32,
+    /// `attr` of the last hit received (for the `hitdefattr` trigger).
+    pub last_hit_attr: String,
 }
 
 impl Default for CharState {
@@ -206,6 +210,7 @@ impl Default for CharState {
             screen_bound: true,
             targets: Vec::new(),
             var_seed: 1,
+            last_hit_attr: String::new(),
         }
     }
 }
@@ -363,6 +368,8 @@ impl GameState {
                     ] {
                         bytes.extend_from_slice(&v.to_bits().to_le_bytes());
                     }
+                    bytes.extend_from_slice(&(h.attr.len() as u32).to_le_bytes());
+                    bytes.extend_from_slice(h.attr.as_bytes());
                 }
                 None => bytes.push(0),
             }
@@ -401,6 +408,8 @@ impl GameState {
                 bytes.extend_from_slice(&(*t as u32).to_le_bytes());
             }
             bytes.extend_from_slice(&c.var_seed.to_le_bytes());
+            bytes.extend_from_slice(&(c.last_hit_attr.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(c.last_hit_attr.as_bytes());
         }
         fnv1a32(&bytes)
     }

@@ -109,6 +109,12 @@ impl Game {
             p1.commands = hits;
         }
         if let Some(p1) = self.sim.chars.first_mut() {
+            // Holding back guards (simplified guard, no command buffer lock).
+            p1.guarding = if p1.facing > 0.0 {
+                input.left
+            } else {
+                input.right
+            };
             // Temporary direct control until the command system is wired.
             if p1.ctrl && p1.state.no == 0 && p1.hitstun == 0 && !self.sim.round_over {
                 let walk = i8::from(input.right) - i8::from(input.left);

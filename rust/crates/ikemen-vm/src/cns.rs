@@ -316,7 +316,49 @@ fn normalize_trigger_names(src: &str) -> String {
     ] {
         s = s.replace(from, to);
     }
-    rewrite_command_compares(&s)
+    let s = rewrite_command_compares(&s);
+    rewrite_hitdefattr(&s)
+}
+
+/// `hitdefattr = S, NA` becomes `hitdefattr("S, NA")` (attributes are not
+/// expressions): the rest of the trigger line is taken as the argument.
+fn rewrite_hitdefattr(src: &str) -> String {
+    let lower = src.to_ascii_lowercase();
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if lower[i..].starts_with("hitdefattr") {
+            let prev_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let mut j = i + "hitdefattr".len();
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            if prev_ok && j < bytes.len() && bytes[j] == b'=' {
+                j += 1;
+                while j < bytes.len() && bytes[j] == b' ' {
+                    j += 1;
+                }
+                let rest = src[j..].trim();
+                if !rest.is_empty()
+                    && rest
+                        .chars()
+                        .all(|c| c.is_ascii_alphabetic() || c == ',' || c == ' ')
+                {
+                    out.push_str("hitdefattr(\"");
+                    out.push_str(rest);
+                    out.push_str("\")");
+                    return out;
+                }
+            }
+        }
+        let Some(ch) = src[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 /// `command = "name"` / `command != "name"` become `command("name")` calls so
