@@ -385,6 +385,37 @@ time = 15
     }
 
     #[test]
+    fn matches_release_tokens_inside_motion_sequences() {
+        let def = CommandDef {
+            name: "release-motion".into(),
+            tokens: vec!["~D".into(), "DF".into(), "F".into(), "a".into()],
+            time: 10,
+            buffer_time: 1,
+        };
+        let mut buf = CommandBuffer::new(20);
+        buf.push(PadState {
+            down: true,
+            ..PadState::default()
+        });
+        buf.push(PadState::default());
+        buf.push(PadState {
+            down: true,
+            forward: true,
+            ..PadState::default()
+        });
+        buf.push(PadState {
+            forward: true,
+            ..PadState::default()
+        });
+        buf.push(PadState {
+            forward: true,
+            a: true,
+            ..PadState::default()
+        });
+        assert!(buf.matches(&def));
+    }
+
+    #[test]
     fn supports_release_and_hold_command_modifiers() {
         let release = CommandDef {
             name: "release".into(),
