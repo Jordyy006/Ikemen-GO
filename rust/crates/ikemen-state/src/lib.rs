@@ -203,7 +203,7 @@ pub struct CharState {
     pub hitstun: i32,
     /// Remaining hitpause ticks: the character is frozen while > 0.
     pub hitpause: i32,
-    /// Blocking flag (reduced guard: input/command buffer is not ported yet).
+    /// Blocking flag derived from the player's facing-relative back input.
     pub guarding: bool,
     /// `sprPriority`.
     pub spr_priority: i32,
