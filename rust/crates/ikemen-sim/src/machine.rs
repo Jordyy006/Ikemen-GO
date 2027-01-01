@@ -2178,6 +2178,19 @@ mod input_runtime_tests {
     }
 
     #[test]
+    fn round_reset_reapplies_state_zero_properties() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\\ntype = S\\nphysics = S\\nanim = 5\\nctrl = 0\\n[Statedef 200]\\ntype = S\\nphysics = N\\nanim = 200\\nctrl = 1\\n",
+        );
+        sim.chars[0].state.no = 200;
+        sim.chars[0].ctrl = true;
+        sim.start_round();
+        assert_eq!(sim.chars[0].state.no, 0);
+        assert_eq!(sim.chars[0].anim_no, 5);
+        assert!(!sim.chars[0].ctrl);
+    }
+
+    #[test]
     fn forward_input_enters_the_character_walk_state() {
         let mut sim = sim_with_cns(
             "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 20]\ntype = S\nphysics = S\n[State 20, walk]\ntype = VelSet\nx = 3\ntrigger1 = command = \"holdfwd\"\n",
