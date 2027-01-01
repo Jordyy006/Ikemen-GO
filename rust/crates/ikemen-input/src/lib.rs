@@ -233,7 +233,7 @@ buffer.time = 1
 
 [Command]
 name = \"QCF\"
-command = d, df, f, a
+command = D, DF, F, a
 time = 15
 ";
 
@@ -245,7 +245,7 @@ time = 15
         assert!(cmds[0].tokens.is_empty());
         assert_eq!(cmds[0].time, 1);
         assert_eq!(cmds[1].name, "QCF");
-        assert_eq!(cmds[1].tokens, vec!["d", "df", "f", "a"]);
+        assert_eq!(cmds[1].tokens, vec!["D", "DF", "F", "a"]);
         assert_eq!(cmds[1].time, 15);
         assert_eq!(cmds[1].buffer_time, 1);
     }
