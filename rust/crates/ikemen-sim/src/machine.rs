@@ -1333,8 +1333,7 @@ fn hit_by_allows(
     let mut non_stack_hit = true;
 
     for slot in slots.iter().filter(|slot| slot.time != 0) {
-        let allows =
-            hit_by_slot_allows(slot, attack, attacker_player_no, attacker_player_id);
+        let allows = hit_by_slot_allows(slot, attack, attacker_player_no, attacker_player_id);
         if slot.stack {
             has_stack_slot = true;
             stack_hit |= allows;
@@ -2398,12 +2397,7 @@ impl Sim {
                 // HitBy / NotHitBy checks precede target registration and
                 // consuming the active HitDef, so an invulnerable defender
                 // does not waste the attack.
-                if !hit_by_allows(
-                    &self.chars[d].hit_by,
-                    &hd.attr,
-                    a,
-                    self.chars[a].player_id,
-                ) {
+                if !hit_by_allows(&self.chars[d].hit_by, &hd.attr, a, self.chars[a].player_id) {
                     continue;
                 }
                 let facing = self.chars[a].facing;
@@ -2685,8 +2679,14 @@ mod input_runtime_tests {
         assert!(!hit_by_allows(&regular, "S, NA", 0, Some(10)));
 
         let stacked = [
-            HitBySlot { stack: true, ..first },
-            HitBySlot { stack: true, ..second },
+            HitBySlot {
+                stack: true,
+                ..first
+            },
+            HitBySlot {
+                stack: true,
+                ..second
+            },
         ];
         assert!(hit_by_allows(&stacked, "S, NA", 0, Some(10)));
         assert!(!hit_by_allows(&stacked, "A, HA", 0, Some(10)));
