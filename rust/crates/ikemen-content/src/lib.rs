@@ -624,7 +624,7 @@ pub struct BgLayer {
     pub sprite: Option<(u16, u16)>,
     pub start: [i32; 2],
     pub delta: [f32; 2],
-    pub tile: bool,
+    pub tile: [bool; 2],
     pub layer_no: i32,
 }
 
@@ -721,7 +721,13 @@ impl Stage {
                 sprite,
                 start,
                 delta,
-                tile: atoi(s.get("tile").unwrap_or("0")) != 0,
+                tile: {
+                    let parts = nums("tile");
+                    [
+                        parts.first().map(|value| atoi(value) != 0).unwrap_or(false),
+                        parts.get(1).map(|value| atoi(value) != 0).unwrap_or(false),
+                    ]
+                },
                 layer_no: atoi(s.get("layerno").unwrap_or("0")),
             });
         }
@@ -882,7 +888,7 @@ mod screenpack_tests {
         fs::write(dir.join("custom/fight.def"), "[Files]\n").unwrap();
         fs::write(
             dir.join("data/stages/castle.def"),
-            "[Info]\nname = Castle\nauthor = Test\n[StageInfo]\nlocalcoord = 640, 480\n[BG 0]\ntype = normal\nspriteno = 1, 0\nstart = 12, 24\ndelta = 0.5, 1\n",
+            "[Info]\nname = Castle\nauthor = Test\n[StageInfo]\nlocalcoord = 640, 480\n[BG 0]\ntype = normal\nspriteno = 1, 0\nstart = 12, 24\ndelta = 0.5, 1\ntile = 1, 0\n",
         )
         .unwrap();
 
@@ -904,6 +910,7 @@ mod screenpack_tests {
         assert_eq!(stage.layers.len(), 1);
         assert_eq!(stage.layers[0].sprite, Some((1, 0)));
         assert_eq!(stage.layers[0].start, [12, 24]);
+        assert_eq!(stage.layers[0].tile, [true, false]);
         let _ = fs::remove_dir_all(&dir);
     }
 }
