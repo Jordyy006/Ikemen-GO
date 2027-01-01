@@ -167,6 +167,17 @@ pub struct CharState {
     pub var_seed: i32,
     /// `attr` of the last hit received (for the `hitdefattr` trigger).
     pub last_hit_attr: String,
+    /// `RoundTimeAdd` / `RoundTimeSet` requests, applied by the sim tick.
+    pub pending_round_time_add: i32,
+    pub pending_round_time_set: Option<i32>,
+    /// Push-box width (`Width`: front, back).
+    pub size_width: [f32; 2],
+    /// `Height`: top, bottom.
+    pub size_height: [f32; 2],
+    /// `Trans` draw mode.
+    pub trans: i32,
+    /// `RemapPal` (source, destination) palette indices.
+    pub pal_remap: Option<(i32, i32)>,
 }
 
 impl Default for CharState {
@@ -211,6 +222,12 @@ impl Default for CharState {
             targets: Vec::new(),
             var_seed: 1,
             last_hit_attr: String::new(),
+            pending_round_time_add: 0,
+            pending_round_time_set: None,
+            size_width: [16.0, 16.0],
+            size_height: [60.0, 0.0],
+            trans: 0,
+            pal_remap: None,
         }
     }
 }
@@ -410,6 +427,31 @@ impl GameState {
             bytes.extend_from_slice(&c.var_seed.to_le_bytes());
             bytes.extend_from_slice(&(c.last_hit_attr.len() as u32).to_le_bytes());
             bytes.extend_from_slice(c.last_hit_attr.as_bytes());
+            bytes.extend_from_slice(&c.pending_round_time_add.to_le_bytes());
+            match c.pending_round_time_set {
+                Some(v) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+                None => bytes.push(0),
+            }
+            for v in [
+                c.size_width[0],
+                c.size_width[1],
+                c.size_height[0],
+                c.size_height[1],
+            ] {
+                bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+            bytes.extend_from_slice(&c.trans.to_le_bytes());
+            match c.pal_remap {
+                Some((s, d)) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&s.to_le_bytes());
+                    bytes.extend_from_slice(&d.to_le_bytes());
+                }
+                None => bytes.push(0),
+            }
         }
         fnv1a32(&bytes)
     }

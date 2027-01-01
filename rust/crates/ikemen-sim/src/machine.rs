@@ -60,7 +60,7 @@ pub struct StateTable {
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 63] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 69] = [
     "changestate",
     "varset",
     "varadd",
@@ -124,6 +124,12 @@ pub const SUPPORTED_CONTROLLERS: [&str; 63] = [
     "targetredlifeadd",
     "targetscoreadd",
     "varrandom",
+    "roundtimeadd",
+    "roundtimeset",
+    "width",
+    "height",
+    "trans",
+    "remappal",
 ];
 
 /// Parameters pre-compiled for each implemented controller. Returns `None`
@@ -160,6 +166,8 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         | "targetfacing" => &["id", "value"],
         "targetveladd" | "targetvelset" => &["id", "x", "y"],
         "varrandom" => &["v", "range"],
+        "roundtimeadd" | "roundtimeset" | "trans" => &["value"],
+        "width" | "height" | "remappal" => &[],
         _ => return None,
     })
 }
@@ -681,6 +689,64 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             }
             Ok(ExecResult::Executed)
         }
+        "roundtimeadd" => {
+            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            ch.pending_round_time_add = ch.pending_round_time_add.wrapping_add(v);
+            Ok(ExecResult::Executed)
+        }
+        "roundtimeset" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.pending_round_time_set = Some(v);
+            }
+            Ok(ExecResult::Executed)
+        }
+        "trans" => {
+            if let Some(v) = param_i32(ctrl, "value", ch)? {
+                ch.trans = v;
+            }
+            Ok(ExecResult::Executed)
+        }
+        "width" => {
+            let name = if ctrl.raw_params.contains_key("player") {
+                "player"
+            } else {
+                "value"
+            };
+            if let Some(raw) = ctrl.raw_params.get(name) {
+                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
+                if let Some(front) = it.next() {
+                    let back = it.next().unwrap_or(front);
+                    ch.size_width = [front, back];
+                }
+            }
+            Ok(ExecResult::Executed)
+        }
+        "height" => {
+            if let Some(raw) = ctrl.raw_params.get("value") {
+                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
+                if let Some(top) = it.next() {
+                    let bottom = it.next().unwrap_or(0.0);
+                    ch.size_height = [top, bottom];
+                }
+            }
+            Ok(ExecResult::Executed)
+        }
+        "remappal" => {
+            // `source = 1, 1` / `dest = 1, 3`: palette group and index; the
+            // palette index is the second value.
+            let pair = |name: &str| -> Option<i32> {
+                let raw = ctrl.raw_params.get(name)?;
+                let parts: Vec<&str> = raw.split(',').collect();
+                parts
+                    .get(1)
+                    .or_else(|| parts.first())
+                    .and_then(|p| p.trim().parse::<i32>().ok())
+            };
+            if let (Some(s), Some(d)) = (pair("source"), pair("dest")) {
+                ch.pal_remap = Some((s, d));
+            }
+            Ok(ExecResult::Executed)
+        }
         _ => Ok(ExecResult::Unsupported),
     }
 }
@@ -925,6 +991,16 @@ impl Sim {
                 self.chars[i].hitpause -= 1; // frozen this tick
             } else {
                 self.tick_char(i)?;
+            }
+        }
+        // Round-time requests from `RoundTimeAdd` / `RoundTimeSet`.
+        for ch in &mut self.chars {
+            if let Some(v) = ch.pending_round_time_set.take() {
+                self.round_time = v.max(0);
+            }
+            let add = std::mem::take(&mut ch.pending_round_time_add);
+            if add != 0 {
+                self.round_time = (self.round_time + add).max(0);
             }
         }
         self.apply_physics();

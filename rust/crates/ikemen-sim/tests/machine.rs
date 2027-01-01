@@ -1016,6 +1016,51 @@ trigger1 = hitdefattr = S, NA
 }
 
 #[test]
+fn round_time_width_height_trans_and_remappal_controllers() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, t]
+type = RoundTimeSet
+value = 100
+trigger1 = 1
+[State 1, a]
+type = RoundTimeAdd
+value = -10
+trigger1 = 1
+[State 1, w]
+type = Width
+player = 20, 18
+trigger1 = 1
+[State 1, h]
+type = Height
+value = 70, 2
+trigger1 = 1
+[State 1, tr]
+type = Trans
+value = 2
+trigger1 = 1
+[State 1, rp]
+type = RemapPal
+source = 1, 1
+dest = 1, 3
+trigger1 = 1
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    // 100 set, -10 added, then the round timer decrements once this tick.
+    assert_eq!(sim.round_time, 89);
+    assert_eq!(sim.chars[idx].size_width, [20.0, 18.0]);
+    assert_eq!(sim.chars[idx].size_height, [70.0, 2.0]);
+    assert_eq!(sim.chars[idx].trans, 2);
+    assert_eq!(sim.chars[idx].pal_remap, Some((1, 3)));
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
