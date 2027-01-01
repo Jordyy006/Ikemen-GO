@@ -420,6 +420,97 @@ impl LoadedChar {
     }
 }
 
+/// Runtime entry points declared by a screenpack's system.def.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenpackDef {
+    pub system_def: PathBuf,
+    pub select_def: PathBuf,
+    pub fight_def: PathBuf,
+    pub characters: Vec<SelectCharEntry>,
+    pub stages: Vec<SelectStageEntry>,
+}
+
+/// One entry in the screenpack's [Characters] section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectCharEntry {
+    pub definition: String,
+    pub options: Vec<String>,
+}
+
+/// One entry in [ExtraStages] (or [Stages]) of select.def.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectStageEntry {
+    pub definition: String,
+    pub options: Vec<String>,
+}
+
+fn resolve_screenpack_file(motif_dir: &Path, name: &str) -> PathBuf {
+    let local = motif_dir.join(name);
+    if local.exists() {
+        return local;
+    }
+    let shared = motif_dir.join("data").join(name);
+    if shared.exists() {
+        return shared;
+    }
+    local
+}
+
+/// Reads the screenpack's own file references; it does not select a built-in
+/// motif or stage. All referenced files are resolved relative to system.def,
+/// then relative to the game data directory.
+impl ScreenpackDef {
+    pub fn load(system_def: &Path) -> Result<Self, ContentError> {
+        let text = read_text(system_def)?;
+        let doc = IniDocument::parse(&text);
+        let files = doc.section("files");
+        let motif_dir = system_def.parent().unwrap_or_else(|| Path::new("."));
+        let select_name = files.and_then(|s| s.get("select")).map(unquote)
+            .filter(|s| !s.is_empty()).unwrap_or_else(|| "select.def".to_string());
+        let fight_name = files.and_then(|s| s.get("fight")).map(unquote)
+            .filter(|s| !s.is_empty()).unwrap_or_else(|| "fight.def".to_string());
+        let select_def = resolve_screenpack_file(motif_dir, &select_name);
+        let fight_def = resolve_screenpack_file(motif_dir, &fight_name);
+        let select_text = read_text(&select_def)?;
+        let (characters, stages) = parse_select_def(&select_text);
+        Ok(Self {
+            system_def: system_def.to_path_buf(),
+            select_def,
+            fight_def,
+            characters,
+            stages,
+        })
+    }
+}
+
+/// Parses ordered character and stage entries without relying on the INI map:
+/// select.def uses free-form, comma-separated lines whose order is significant.
+pub fn parse_select_def(text: &str) -> (Vec<SelectCharEntry>, Vec<SelectStageEntry>) {
+    let mut section = String::new();
+    let mut characters = Vec::new();
+    let mut stages = Vec::new();
+    for raw in text.lines() {
+        let line = raw.split(';').next().unwrap_or("").trim();
+        if line.is_empty() { continue; }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len()-1].trim().to_ascii_lowercase();
+            continue;
+        }
+        let target_chars = section == "characters";
+        let target_stages = section == "extrastages" || section == "stages";
+        if !target_chars && !target_stages { continue; }
+        let mut parts = line.split(',').map(|part| unquote(part.trim()));
+        let Some(definition) = parts.next().filter(|part| !part.is_empty()) else { continue; };
+        let options = parts.filter(|part| !part.is_empty()).collect();
+        if target_chars {
+            characters.push(SelectCharEntry { definition, options });
+        } else {
+            stages.push(SelectStageEntry { definition, options });
+        }
+    }
+    (characters, stages)
+}
+
 /// One background layer of a stage (`[BG ...]` section).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BgLayer {
