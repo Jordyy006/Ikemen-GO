@@ -676,7 +676,13 @@ impl Stage {
             })
             .filter(|coord| coord[0] > 0 && coord[1] > 0)
             .unwrap_or([320, 240]);
-        let mut player_start = [[-70, 0], [70, 0]];
+        // Go expands the built-in -70/+70 defaults into the stage's
+        // local coordinate space before reading explicit PlayerInfo overrides.
+        let default_start_scale = localcoord[0] as f32 / 320.0;
+        let mut player_start = [
+            [(-70.0 * default_start_scale) as i32, 0],
+            [(70.0 * default_start_scale) as i32, 0],
+        ];
         let mut player_facing = [1, -1];
         if let Some(player_info) = doc.section("playerinfo") {
             for index in 0..2 {
