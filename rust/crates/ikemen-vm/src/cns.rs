@@ -4,6 +4,8 @@
 
 use ikemen_core::atoi;
 use ikemen_def::IniSection;
+use std::collections::HashSet;
+
 use thiserror::Error;
 
 use crate::expr::{parse_expression, Expr, ExprError};
@@ -231,6 +233,38 @@ impl CnsFile {
     /// Total number of controllers across all blocks.
     pub fn controller_count(&self) -> usize {
         self.states.iter().map(|s| s.controllers.len()).sum()
+    }
+
+    /// Adds one separately compiled state file using Go's CNS precedence.
+    /// Duplicate StateDefs inside the incoming file are skipped. Across files,
+    /// the first positive state wins, while negative states accumulate
+    /// controllers and ignore all StateDef header parameters.
+    pub fn merge_file(&mut self, file: CnsFile) {
+        let mut seen = HashSet::new();
+        for mut incoming in file.states {
+            let number = incoming.def.number;
+            if !seen.insert(number) {
+                continue;
+            }
+
+            if number < 0 {
+                incoming.def.state_type = None;
+                incoming.def.move_type = None;
+                incoming.def.physics = None;
+                incoming.def.anim = None;
+                incoming.def.ctrl = None;
+                incoming.def.juggle = None;
+                incoming.def.params = IniSection::new();
+            }
+
+            if let Some(existing) = self.states.iter_mut().find(|entry| entry.def.number == number) {
+                if number < 0 {
+                    existing.controllers.extend(incoming.controllers);
+                }
+                continue;
+            }
+            self.states.push(incoming);
+        }
     }
 }
 
