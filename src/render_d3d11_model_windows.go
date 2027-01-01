@@ -14,9 +14,12 @@
 package main
 
 import (
+	"os"
 	"syscall"
 	"unsafe"
 )
+
+var d3dModelDebug = os.Getenv("IKEMEN_MODEL_DEBUG") != ""
 
 const d3d11ModelHLSL = `
 cbuffer ModelCB : register(b0) {
@@ -357,6 +360,9 @@ float3 getNormal(VSOut pin, bool isFront) {
 }
 
 float4 PSMain(VSOut pin, bool isFront : SV_IsFrontFace) : SV_TARGET {
+	if (envParams.w > 0.5) {
+		return float4(1.0, 0.0, 1.0, 1.0); // IKEMEN_MODEL_DEBUG: coverage test
+	}
 	float4 FragColor = float4(1.0, 1.0, 1.0, 1.0);
 	if (flags.x != 0.0) {
 		FragColor = tex.Sample(samp, mul(texTransform, float4(pin.texcoord, 1.0, 0.0)).xy);
@@ -1152,6 +1158,9 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 		return
 	}
 	ctx := r.ctxPtr()
+	if d3dModelDebug {
+		r.modelCBData.EnvParams[3] = 1
+	}
 	r.uploadModelCB()
 
 	// Pipeline.
