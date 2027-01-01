@@ -1233,11 +1233,15 @@ mod tests {
     }
 
     #[test]
-    fn unknown_statedef_constant_is_an_error() {
+    fn unknown_statedef_constant_is_warned_and_skipped() {
         let mut compiler = ZssCompiler::new();
-        let error = compiler
+        let file = compiler
             .compile_file("[StateDef const(MISSING)]\nnull {}\n", &BTreeMap::new())
-            .expect_err("unknown StateDef constants must not become state 0");
-        assert!(error.to_string().contains("unknown StateDef constant"));
+            .expect("invalid blocks are skipped with a warning");
+        assert!(file.states.is_empty());
+        assert!(compiler
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("unknown StateDef constant")));
     }
 }
