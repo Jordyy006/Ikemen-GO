@@ -1,6 +1,7 @@
 //! Provisional test window: character and stage assets are loaded from `.def`
-//! files, while match defaults and the simplified input/render loop remain
-//! temporary until the full screenpack runtime is ported.
+//! files. The provisional window now routes both players through independent
+//! M.U.G.E.N command buffers and character states; full screenpack menus and
+//! complete engine parity remain future work.
 //!
 //! Usage: `ikemen-app <p1.def> <p2.def> [stage.def]`
 
@@ -20,9 +21,8 @@ const LIFE: i32 = 1000;
 
 #[derive(Default, Clone, Copy)]
 pub struct Input {
-    pub left: bool,
-    pub right: bool,
-    pub attack: bool,
+    /// Physical keyboard/controller state for P1 and P2.
+    pub players: [PadState; 2],
     pub reset: bool,
 }
 
@@ -32,8 +32,9 @@ pub struct Game {
     stage: Option<Stage>,
     spawn_positions: [[f32; 2]; 2],
     spawn_facing: [f32; 2],
-    commands: Vec<CommandDef>,
-    command_buffer: CommandBuffer,
+    max_life: [i32; 2],
+    commands: [Vec<CommandDef>; 2],
+    command_buffers: [CommandBuffer; 2],
     pub canvas: Canvas,
 }
 
@@ -107,14 +108,27 @@ impl Game {
             .unwrap_or(([[-70.0, 0.0], [70.0, 0.0]], [1.0, -1.0]));
         let mut sim = Sim::new(StateTable::default());
         let mut sffs = Vec::new();
-        let mut commands = Vec::new();
+        let mut max_life = [LIFE; 2];
+        let mut commands: [Vec<CommandDef>; 2] = [Vec::new(), Vec::new()];
         for (i, loaded) in [p1, p2].into_iter().enumerate() {
-            if i == 0 {
-                commands = loaded.commands.clone();
-            }
+            commands[i] = loaded.commands.clone();
+            max_life[i] = loaded
+                .constants
+                .get("data.life")
+                .copied()
+                .map(|value| value.round() as i32)
+                .filter(|value| *value > 0)
+                .unwrap_or(LIFE);
+            let gravity = loaded
+                .constants
+                .get("movement.yaccel")
+                .copied()
+                .filter(|value| *value > 0.0)
+                .unwrap_or(0.44);
             let table = StateTable::from_cns(&loaded.cns).map_err(|e| format!("cns: {e:?}"))?;
             let mut ch = CharState {
-                life: LIFE,
+                life: max_life[i],
+                gravity,
                 pos: spawn_positions[i],
                 ..CharState::default()
             };
@@ -134,8 +148,9 @@ impl Game {
             stage,
             spawn_positions,
             spawn_facing,
+            max_life,
             commands,
-            command_buffer: CommandBuffer::new(60),
+            command_buffers: std::array::from_fn(|_| CommandBuffer::new(60)),
             canvas: Canvas::new(WIDTH, HEIGHT),
         })
     }
@@ -143,6 +158,7 @@ impl Game {
     pub fn tick(&mut self, input: Input) -> Result<(), String> {
         if input.reset {
             self.sim.start_round();
+            self.command_buffers = std::array::from_fn(|_| CommandBuffer::new(60));
             for (index, ch) in self.sim.chars.iter_mut().enumerate() {
                 let position = self
                     .spawn_positions
@@ -150,51 +166,71 @@ impl Game {
                     .copied()
                     .unwrap_or([0.0, 0.0]);
                 let facing = self.spawn_facing.get(index).copied().unwrap_or(1.0);
-                ch.life = LIFE;
+                ch.life = self.max_life.get(index).copied().unwrap_or(LIFE);
                 ch.pos = position;
                 ch.vel = [0.0, 0.0];
                 ch.facing = facing;
-                ch.ctrl = true;
             }
         }
-        // Feed the command buffer with this frame's pad and expose the
-        // matching command names to the triggers (`command = "..."`).
-        let pad = PadState {
-            left: input.left,
-            right: input.right,
-            up: false,
-            down: false,
-            a: input.attack,
-            b: false,
-            c: false,
-        };
-        self.command_buffer.push(pad);
-        let hits: Vec<String> = self
-            .commands
-            .iter()
-            .filter(|c| self.command_buffer.matches(c))
-            .map(|c| c.name.clone())
-            .collect();
-        if let Some(p1) = self.sim.chars.first_mut() {
-            p1.commands = hits;
-        }
-        if let Some(p1) = self.sim.chars.first_mut() {
-            // Holding back guards (simplified guard, no command buffer lock).
-            p1.guarding = if p1.facing > 0.0 {
-                input.left
+        // Each fighter owns an independent command list and input history.
+        // Convert physical left/right into the fighter's forward/back frame
+        // before evaluating M.U.G.E.N command tokens.
+        for index in 0..self.sim.chars.len().min(2) {
+            let physical = input.players[index];
+            let facing = self.sim.chars[index].facing;
+            let raw_left = if facing >= 0.0 {
+                physical.left
             } else {
-                input.right
+                physical.right
             };
-            // Temporary direct control until the command system is wired.
-            if p1.ctrl && p1.state.no == 0 && p1.hitstun == 0 && !self.sim.round_over {
-                let walk = i8::from(input.right) - i8::from(input.left);
-                p1.vel[0] = 2.0 * f32::from(walk) * p1.facing;
-                if input.attack {
-                    p1.vel[0] = 0.0;
-                    p1.ctrl = false;
-                    p1.pending_state = Some(200);
-                }
+            let raw_right = if facing >= 0.0 {
+                physical.right
+            } else {
+                physical.left
+            };
+            let left = physical.left && !physical.right;
+            let right = physical.right && !physical.left;
+            let up = physical.up && !physical.down;
+            let down = physical.down && !physical.up;
+            let pad = PadState {
+                // Keep screen-relative L/R separate from facing-relative F/B.
+                left,
+                right,
+                back: raw_left && !raw_right,
+                forward: raw_right && !raw_left,
+                up,
+                down,
+                ..physical
+            };
+            self.command_buffers[index].push(pad);
+            let mut hits: Vec<String> = self.commands[index]
+                .iter()
+                .filter(|command| self.command_buffers[index].matches(command))
+                .map(|command| command.name.clone())
+                .collect();
+            if self.command_buffers[index].double_tap_forward(10) {
+                hits.push("doubletapfwd".into());
             }
+            if self.command_buffers[index].double_tap_back(10) {
+                hits.push("doubletapback".into());
+            }
+            if pad.forward {
+                hits.push("holdfwd".into());
+            }
+            if pad.back {
+                hits.push("holdback".into());
+            }
+            if pad.up {
+                hits.push("holdup".into());
+            }
+            if pad.down {
+                hits.push("holddown".into());
+            }
+            hits.sort();
+            hits.dedup();
+            let ch = &mut self.sim.chars[index];
+            ch.commands = hits;
+            ch.guarding = pad.back;
         }
         let known = self.sim.warnings.len();
         self.sim.tick().map_err(|e| format!("sim: {e:?}"))?;
@@ -340,11 +376,20 @@ mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const TEST_CNS: &str = "\
+    const TEST_CNS: &str = r#"
+[Data]
+life = 700
+
 [Statedef 0]
 type = S
 physics = S
 anim = 0
+
+[State 0, attack]
+type = ChangeState
+value = 200
+ctrl = 0
+trigger1 = command = "a"
 
 [Statedef 200]
 type = S
@@ -362,7 +407,14 @@ type = ChangeState
 value = 0
 ctrl = 1
 trigger1 = time = 20
-";
+
+[Statedef 5000]
+type = S
+movetype = H
+physics = S
+anim = 5000
+ctrl = 0
+"#;
 
     const TEST_AIR: &str = "\
 [Begin Action 0]
@@ -387,8 +439,14 @@ Clsn2: 1
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(format!("{name}.cns")), TEST_CNS).unwrap();
         fs::write(dir.join(format!("{name}.air")), TEST_AIR).unwrap();
-        let def =
-            format!("[Info]\nname = \"{name}\"\n[Files]\ncns = {name}.cns\nanim = {name}.air\n");
+        fs::write(
+            dir.join(format!("{name}.cmd")),
+            "[Command]\nname = \"a\"\ncommand = a\ntime = 15\nbuffer.time = 1\n",
+        )
+        .unwrap();
+        let def = format!(
+            "[Info]\nname = \"{name}\"\n[Files]\ncmd = {name}.cmd\ncns = {name}.cns\nanim = {name}.air\n"
+        );
         let def_path = dir.join(format!("{name}.def"));
         fs::write(&def_path, def).unwrap();
         def_path.to_string_lossy().into_owned()
@@ -407,23 +465,97 @@ Clsn2: 1
         let mut game = Game::new(&[p1, p2]).unwrap();
         assert_eq!(game.sim.chars.len(), 2);
 
-        let walk = Input {
-            right: true,
-            ..Input::default()
-        };
-        for _ in 0..80 {
-            game.tick(walk).unwrap();
-        }
+        game.sim.chars[0].pos = [-20.0, 0.0];
+        game.sim.chars[1].pos = [20.0, 0.0];
+        game.sim.chars[0].facing = 1.0;
+        game.sim.chars[1].facing = -1.0;
         let attack = Input {
-            attack: true,
+            players: [
+                PadState {
+                    a: true,
+                    ..PadState::default()
+                },
+                PadState::default(),
+            ],
             ..Input::default()
         };
         game.tick(attack).unwrap();
         for _ in 0..6 {
             game.tick(Input::default()).unwrap();
         }
-        assert_eq!(game.sim.chars[1].life, LIFE - 80);
+        assert_eq!(game.sim.chars[0].life, 700);
+        assert_eq!(game.sim.chars[1].life, 620);
+        assert_eq!(game.sim.chars[1].state.no, 5000);
+        assert!(!game.sim.chars[1].ctrl);
         game.draw();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn p2_uses_its_own_cmd_file_and_input_buffer() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-app-p2-input-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let p1 = write_char(&dir, "p1");
+        let p2 = write_char(&dir, "p2");
+        let mut game = Game::new(&[p1, p2]).unwrap();
+        game.sim.chars[0].pos = [-20.0, 0.0];
+        game.sim.chars[1].pos = [20.0, 0.0];
+        game.sim.chars[0].facing = 1.0;
+        game.sim.chars[1].facing = -1.0;
+
+        game.tick(Input {
+            players: [
+                PadState::default(),
+                PadState {
+                    a: true,
+                    ..PadState::default()
+                },
+            ],
+            ..Input::default()
+        })
+        .unwrap();
+
+        assert_eq!(game.sim.chars[0].state.no, 0);
+        assert_eq!(game.sim.chars[1].state.no, 200);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn p2_forward_is_relative_to_the_opponent_facing_direction() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-app-p2-facing-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let p1 = write_char(&dir, "p1");
+        let p2 = write_char(&dir, "p2");
+        let mut game = Game::new(&[p1, p2]).unwrap();
+        game.sim.chars[0].facing = 1.0;
+        game.sim.chars[1].facing = -1.0;
+        game.tick(Input {
+            players: [
+                PadState::default(),
+                PadState {
+                    left: true,
+                    ..PadState::default()
+                },
+            ],
+            ..Input::default()
+        })
+        .unwrap();
+        assert!(game.sim.chars[1]
+            .commands
+            .iter()
+            .any(|command| command == "holdfwd"));
+        assert!(!game.sim.chars[0]
+            .commands
+            .iter()
+            .any(|command| command == "holdfwd"));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use ikemen_air::{frame_at, frame_index_at, AnimFrame, AnimationTable};
 use ikemen_state::{CharState, Entity, EntityKind, GameState, HitDefRun, RoundState};
 use ikemen_vm::bytecode::{compile, Op};
-use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
+use ikemen_vm::{parse_expression, CnsFile, MoveType, Physics, StateDef, StateType};
 use thiserror::Error;
 
 use crate::eval::{eval, EvalError, Value};
@@ -1346,15 +1346,21 @@ impl Sim {
         self.round_winner = None;
         self.round_time = 60 * 60;
         for ch in &mut self.chars {
-            ch.state.no = 0;
-            ch.state.time = 0;
+            ch.state.clear();
             ch.anim_no = 0;
             ch.anim_time = 0;
             ch.hitdef = None;
             ch.hitstun = 0;
             ch.hitpause = 0;
             ch.pending_state = None;
-            ch.state.ps.clear();
+            ch.common_state_ps.clear();
+            ch.guarding = false;
+            ch.vel = [0.0, 0.0];
+        }
+        // Re-apply StateDef 0 so its anim, physics, move type and ctrl flag
+        // replace values left behind by the previous round's final state.
+        for i in 0..self.chars.len() {
+            let _ = self.enter_state(i);
         }
     }
 
@@ -1564,7 +1570,23 @@ impl Sim {
         let Some(state) = state else {
             return Ok(());
         };
-        for ctrl in &state.controllers {
+        self.chars[i]
+            .common_state_ps
+            .entry(common_no)
+            .or_default()
+            .resize(state.controllers.len(), 0);
+        for (index, ctrl) in state.controllers.iter().enumerate() {
+            let ready = {
+                let counters = self.chars[i].common_state_ps.get_mut(&common_no).unwrap();
+                let counter = &mut counters[index];
+                if *counter != i32::MAX {
+                    *counter = (*counter).saturating_sub(1);
+                }
+                *counter <= 0
+            };
+            if !ready {
+                continue;
+            }
             let enemy = if i == 0 {
                 self.chars.get(1)
             } else {
@@ -1573,6 +1595,12 @@ impl Sim {
             if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
                 continue;
             }
+            self.chars[i].common_state_ps.get_mut(&common_no).unwrap()[index] =
+                if ctrl.persistent == 0 {
+                    i32::MAX
+                } else {
+                    ctrl.persistent
+                };
             let result = if ctrl.name.starts_with("target") {
                 run_target_controller(ctrl, &mut self.chars, i)
             } else {
@@ -1589,10 +1617,23 @@ impl Sim {
     }
 
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
-        // Common state -1 runs first each tick.
-        self.run_common_state(i, -1)?;
-        let common_changed = self.chars[i].pending_state.is_some();
-        if common_changed {
+        // Go's actionRun executes the global/player minus states in order.
+        // State -4 is global, -3/-2 are player-wide, and -1 is command input.
+        let mut common_changed = false;
+        for common_no in [-4, -3, -2, -1] {
+            self.run_common_state(i, common_no)?;
+            if self.chars[i].pending_state.is_some() {
+                common_changed = true;
+                self.chars[i].apply_pending_state();
+                self.chars[i].hitdef = None;
+                self.chars[i].hitstun = 0;
+                self.chars[i].state.ps.clear();
+                self.enter_state(i)?;
+            }
+        }
+        self.apply_basic_keys(i);
+        if self.chars[i].pending_state.is_some() {
+            common_changed = true;
             self.chars[i].apply_pending_state();
             self.chars[i].hitdef = None;
             self.chars[i].hitstun = 0;
@@ -1669,8 +1710,70 @@ impl Sim {
         Ok(())
     }
 
+    /// Built-in M.U.G.E.N movement controls. Attack buttons are never
+    /// mapped to a guessed StateDef: they are consumed by the character's
+    /// own .cmd commands and CNS/ZSS controllers.
+    fn apply_basic_keys(&mut self, i: usize) {
+        if self.round_over || i >= self.chars.len() {
+            return;
+        }
+        let commands = &self.chars[i].commands;
+        let forward = commands.iter().any(|name| name == "holdfwd");
+        let back = commands.iter().any(|name| name == "holdback");
+        let run_forward = commands.iter().any(|name| name == "doubletapfwd");
+        let run_back = commands.iter().any(|name| name == "doubletapback");
+        let up = commands.iter().any(|name| name == "holdup");
+        let down = commands.iter().any(|name| name == "holddown");
+        let ch = &self.chars[i];
+        if !ch.ctrl || ch.hitstun > 0 || ch.hitpause > 0 {
+            return;
+        }
+        let state_type = ch.state.state_type;
+        let state_no = ch.state.no;
+
+        // Guard only when the opponent is close enough and currently attacking.
+        let enemy_attacking = self
+            .chars
+            .get(1usize.saturating_sub(i))
+            .is_some_and(|enemy| {
+                enemy.life > 0
+                    && enemy.hitdef.is_some()
+                    && (enemy.pos[0] - ch.pos[0]).abs() <= 100.0
+            });
+        if back && enemy_attacking && ch.state.move_type == MoveType::I {
+            self.chars[i].pending_state = Some(120);
+            return;
+        }
+
+        let next = if run_forward && forward && state_type == StateType::S && state_no != 100 {
+            Some(100)
+        } else if run_back && back && state_type == StateType::S && state_no != 105 {
+            Some(105)
+        } else if up && state_type == StateType::S && state_no != 40 {
+            Some(40)
+        } else if down && state_type == StateType::S && !matches!(state_no, 10 | 12 | 100) {
+            Some(10)
+        } else if !down && state_type == StateType::C && !matches!(state_no, 10 | 12) {
+            Some(12)
+        } else if state_type == StateType::S
+            && (forward ^ back)
+            && !matches!(state_no, 10 | 12 | 20 | 100)
+        {
+            Some(20)
+        } else if state_no == 20 && forward == back {
+            Some(0)
+        } else {
+            None
+        };
+        if let Some(target) = next {
+            if self.state_table_for(i).states.contains_key(&target) {
+                self.chars[i].pending_state = Some(target);
+            }
+        }
+    }
+
     /// Applies the StateDef of the state that was just entered: state/move
-    /// type, physics and `anim`.
+    /// type, physics, animation and optional control flag.
     fn enter_state(&mut self, i: usize) -> Result<(), EvalError> {
         let no = self.chars[i].state.no;
         let Some(def) = self
@@ -1694,6 +1797,14 @@ impl Sim {
         if let Some(expr) = def.anim.clone() {
             match eval(&expr, &self.chars[i]) {
                 Ok(v) => self.chars[i].anim_no = v.as_i32(),
+                Err(e) => {
+                    self.warnings.insert(e.to_string());
+                }
+            }
+        }
+        if let Some(expr) = def.ctrl.clone() {
+            match eval(&expr, &self.chars[i]) {
+                Ok(value) => self.chars[i].ctrl = value.truthy(),
                 Err(e) => {
                     self.warnings.insert(e.to_string());
                 }
@@ -2034,20 +2145,26 @@ impl Sim {
                     StateType::C => (5001, hd.ground_velocity),
                     _ => (5000, hd.ground_velocity),
                 };
+                {
+                    let def = &mut self.chars[d];
+                    def.life = def.life.saturating_sub(hd.damage);
+                    def.state.prev_no = def.state.no;
+                    def.state.no = hit_state;
+                    def.state.time = 0;
+                    def.state.ps.clear();
+                    def.hitdef = None;
+                    def.last_hit_attr = hd.attr.clone();
+                }
+                // Apply the actual get-hit StateDef (move type, physics,
+                // animation and ctrl) instead of only changing the state number.
+                if let Err(error) = self.enter_state(d) {
+                    self.warnings.insert(error.to_string());
+                }
                 let def = &mut self.chars[d];
-                def.life = def.life.saturating_sub(hd.damage);
-                def.state.prev_no = def.state.no;
-                def.state.no = hit_state;
-                def.state.time = 0;
-                def.state.ps.clear();
-                def.anim_no = hit_state;
-                def.anim_time = 0;
                 def.vel = [facing * def.facing * hit_vel[0], hit_vel[1]];
                 def.hit_vel = def.vel;
-                def.hitdef = None;
                 def.hitstun = hd.hittime;
                 def.hitpause = hd.pause_defender;
-                def.last_hit_attr = hd.attr.clone();
                 break;
             }
         }
@@ -2169,4 +2286,83 @@ fn run_target_controller(
         }
     }
     Ok(ExecResult::Executed)
+}
+
+#[cfg(test)]
+mod input_runtime_tests {
+    use super::*;
+
+    fn sim_with_cns(text: &str) -> Sim {
+        let cns = CnsFile::parse(text).unwrap();
+        let table = StateTable::from_cns(&cns).unwrap();
+        let mut sim = Sim::new(StateTable::default());
+        sim.add_char_with(CharState::default(), table, AnimationTable::default());
+        sim
+    }
+
+    #[test]
+    fn common_state_persistent_is_tracked_separately_from_current_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef -2]\n[State -2, count]\ntype = VarAdd\nv = 0\nvalue = 1\npersistent = 2\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n",
+        );
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 1);
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 1);
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 2);
+    }
+
+    #[test]
+    fn double_tap_forward_enters_run_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 100]\ntype = S\nphysics = S\n",
+        );
+        sim.chars[0].commands = vec!["holdfwd".into(), "doubletapfwd".into()];
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 100);
+    }
+
+    #[test]
+    fn jump_and_crouch_inputs_enter_common_movement_states() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 10]\ntype = C\nphysics = C\n[Statedef 40]\ntype = S\nphysics = S\nctrl = 0\n",
+        );
+        sim.chars[0].commands = vec!["holddown".into()];
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 10);
+
+        // Use a fresh round: a single-character Sim ends its round after the
+        // first tick, which correctly blocks further player input.
+        let mut jump_sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 40]\ntype = S\nphysics = S\nctrl = 0\n",
+        );
+        jump_sim.chars[0].commands = vec!["holdup".into()];
+        jump_sim.tick().unwrap();
+        assert_eq!(jump_sim.chars[0].state.no, 40);
+    }
+
+    #[test]
+    fn round_reset_reapplies_state_zero_properties() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nanim = 5\nctrl = 0\n[Statedef 200]\ntype = S\nphysics = N\nanim = 200\nctrl = 1\n",
+        );
+        sim.chars[0].state.no = 200;
+        sim.chars[0].ctrl = true;
+        sim.start_round();
+        assert_eq!(sim.chars[0].state.no, 0);
+        assert_eq!(sim.chars[0].anim_no, 5);
+        assert!(!sim.chars[0].ctrl);
+    }
+
+    #[test]
+    fn forward_input_enters_the_character_walk_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 20]\ntype = S\nphysics = S\n[State 20, walk]\ntype = VelSet\nx = 3\ntrigger1 = command = \"holdfwd\"\n",
+        );
+        sim.chars[0].commands.push("holdfwd".into());
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 20);
+        assert!(sim.chars[0].pos[0] > 0.0);
+    }
 }

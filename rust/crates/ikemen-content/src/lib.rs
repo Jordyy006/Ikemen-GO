@@ -100,6 +100,84 @@ fn common_states_files(data_dir: &Path) -> Vec<PathBuf> {
     parse_common_states(&text, root, data_dir)
 }
 
+/// Resolves configured `[Common] Cmd[0-9]*` files in the same order
+/// as the active defaultConfig.ini. The standard common.cmd is the fallback.
+fn common_cmd_files(data_dir: &Path) -> Vec<PathBuf> {
+    let root = data_dir.parent().unwrap_or_else(|| Path::new("."));
+    let config = [
+        root.join("save/config.ini"),
+        PathBuf::from("save/config.ini"),
+        root.join("src/resources/defaultConfig.ini"),
+        PathBuf::from("src/resources/defaultConfig.ini"),
+    ]
+    .into_iter()
+    .find(|path| path.exists());
+    let Some(config) = config else {
+        return vec![data_dir.join("common.cmd")];
+    };
+    let Ok(text) = read_text(&config) else {
+        return vec![data_dir.join("common.cmd")];
+    };
+    common_cmd_paths_from_text(&text, root, data_dir)
+}
+
+#[cfg(test)]
+mod common_cmd_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_common_command_files_in_sorted_config_order() {
+        let root = Path::new("game");
+        let data = root.join("data");
+        let paths = common_cmd_paths_from_text(
+            "[Common]\nCmd2 = data/extra.cmd\nCmd = data/common.cmd\n",
+            root,
+            &data,
+        );
+        let names: Vec<String> = paths
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["common.cmd", "extra.cmd"]);
+    }
+}
+
+/// Resolves configured common command paths from config text.
+fn common_cmd_paths_from_text(text: &str, root: &Path, data_dir: &Path) -> Vec<PathBuf> {
+    let doc = IniDocument::parse(text);
+    let Some(common) = doc.section("common") else {
+        return vec![data_dir.join("common.cmd")];
+    };
+    let mut entries: Vec<(String, Vec<String>)> = common
+        .entries
+        .iter()
+        .filter(|(key, _)| {
+            let key = key.to_ascii_lowercase();
+            key == "cmd"
+                || (key.starts_with("cmd") && key[3..].bytes().all(|byte| byte.is_ascii_digit()))
+        })
+        .map(|(key, value)| (key.to_ascii_lowercase(), list(value)))
+        .collect();
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let paths: Vec<PathBuf> = entries
+        .into_iter()
+        .flat_map(|(_, files)| files)
+        .map(|file| {
+            let candidate = root.join(&file);
+            if candidate.exists() {
+                candidate
+            } else {
+                data_dir.join(Path::new(&file).file_name().unwrap_or_default())
+            }
+        })
+        .collect();
+    if paths.is_empty() {
+        vec![data_dir.join("common.cmd")]
+    } else {
+        paths
+    }
+}
+
 /// Parses `[Common] States[0-9]*` from a config file's text.
 pub fn parse_common_states(text: &str, root: &Path, data_dir: &Path) -> Vec<PathBuf> {
     let doc = IniDocument::parse(text);
@@ -402,6 +480,13 @@ impl LoadedChar {
         let mut commands = Vec::new();
         for file in &def.cmd {
             commands.extend(parse_cmd(&read_text(&resolve(file))?));
+        }
+        // Common commands (recovery, tag shifts, default command names, etc.)
+        // are appended after the character's own command definitions.
+        for path in common_cmd_files(&data_dir) {
+            if path.exists() {
+                commands.extend(parse_cmd(&read_text(&path)?));
+            }
         }
 
         Ok(Self {
@@ -872,7 +957,7 @@ mod real_def_tests {
         let character_dir = root.join("chars/kfm");
         fs::create_dir_all(&character_dir).unwrap();
         fs::create_dir_all(root.join("data")).unwrap();
-        fs::write(root.join("data/common1.cns"), "[Statedef 0]\\n").unwrap();
+        fs::write(root.join("data/common1.cns"), "[Statedef 0]\n").unwrap();
 
         assert_eq!(find_data_dir(&character_dir), root.join("data"));
         let _ = fs::remove_dir_all(&root);
