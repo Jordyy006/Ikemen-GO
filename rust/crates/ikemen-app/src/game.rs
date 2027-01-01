@@ -390,11 +390,11 @@ Clsn2: 1
         fs::write(dir.join(format!("{name}.air")), TEST_AIR).unwrap();
         fs::write(
             dir.join(format!("{name}.cmd")),
-            "[Command]\\nname = \"a\"\\ncommand = a\\ntime = 15\\nbuffer.time = 1\\n",
+            "[Command]\nname = \"a\"\ncommand = a\ntime = 15\nbuffer.time = 1\n",
         )
         .unwrap();
         let def = format!(
-            "[Info]\\nname = \"{name}\"\\n[Files]\\ncmd = {name}.cmd\\ncns = {name}.cns\\nanim = {name}.air\\n"
+            "[Info]\nname = \"{name}\"\n[Files]\ncmd = {name}.cmd\ncns = {name}.cns\nanim = {name}.air\n"
         );
         let def_path = dir.join(format!("{name}.def"));
         fs::write(&def_path, def).unwrap();
