@@ -291,8 +291,9 @@ fn draw_stage_layers(c: &mut Canvas, stage: &Stage, camera_x: f32, layer_no: i32
         }
         if let Some((group, number)) = layer.sprite {
             if let Some(sprite) = sff.sprite(group, number) {
-                let x = WIDTH as i32 / 2 + layer.start[0] - (camera_x * layer.delta[0]) as i32;
-                let y = GROUND + layer.start[1];
+                let x = WIDTH as i32 / 2
+                    + (layer.start[0] - camera_x * layer.delta[0]) as i32;
+                let y = GROUND + layer.start[1] as i32;
                 let xs = tiled_positions(x, sprite.axis_x, sprite.width, layer.tile[0], WIDTH);
                 let ys = tiled_positions(y, sprite.axis_y, sprite.height, layer.tile[1], HEIGHT);
                 for &draw_x in &xs {
