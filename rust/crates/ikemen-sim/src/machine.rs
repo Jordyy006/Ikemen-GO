@@ -1388,8 +1388,7 @@ impl Sim {
             self.chars[i].num_helper = nh;
             self.chars[i].num_proj = np;
         }
-        let hitpaused_this_tick: Vec<bool> =
-            self.chars.iter().map(|ch| ch.hitpause > 0).collect();
+        let hitpaused_this_tick: Vec<bool> = self.chars.iter().map(|ch| ch.hitpause > 0).collect();
         for i in 0..self.chars.len() {
             if hitpaused_this_tick[i] {
                 self.tick_hitpause_char(i)?;
