@@ -1,7 +1,28 @@
 use ikemen_vm::{
-    parse_expression, parse_trigger_number, BinOp, CnsError, CnsFile, Expr, ExprError, MoveType,
-    Physics, StateType, UnaryOp,
+    parse_constants, parse_expression, parse_trigger_number, BinOp, CnsError, CnsFile, Expr,
+    ExprError, MoveType, Physics, StateType, UnaryOp,
 };
+
+#[test]
+fn normalizes_vel_x_in_parameter_expressions() {
+    let normalized = ikemen_vm::normalize_expr("ifelse((vel x)=0, 41, ifelse((vel x)>0, 42, 43))");
+    assert!(parse_expression(&normalized).is_ok());
+}
+
+#[test]
+fn parses_const_references_and_cns_constants() {
+    assert_eq!(
+        parse_expression("const(velocity.walk.fwd.x)").unwrap(),
+        Expr::Const("velocity.walk.fwd.x".into())
+    );
+    let map = parse_constants(
+        "[Velocity]\nwalk.fwd = 2.4\njump.neu = 0,-8.4\n[Data]\nlife = 1000\n[Movement]\nyaccel = .44\n",
+    );
+    assert_eq!(map["velocity.walk.fwd.x"], 2.4);
+    assert_eq!(map["velocity.jump.neu.y"], -8.4);
+    assert_eq!(map["data.life"], 1000.0);
+    assert_eq!(map["movement.yaccel"], 0.44);
+}
 
 #[test]
 fn parses_arithmetic_with_precedence() {

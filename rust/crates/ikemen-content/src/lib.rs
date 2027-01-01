@@ -58,16 +58,34 @@ fn first(s: &str) -> Option<String> {
 }
 
 /// `[Files]` part of a character `.def`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharDef {
     pub name: String,
     pub display_name: String,
     pub author: String,
+    /// `[Info] localcoord`, the character's coordinate space.
+    pub localcoord: [i32; 2],
     pub cmd: Vec<String>,
     pub cns: Vec<String>,
     pub sff: Option<String>,
     pub air: Vec<String>,
     pub snd: Option<String>,
+}
+
+impl Default for CharDef {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            display_name: String::new(),
+            author: String::new(),
+            localcoord: [320, 240],
+            cmd: Vec::new(),
+            cns: Vec::new(),
+            sff: None,
+            air: Vec::new(),
+            snd: None,
+        }
+    }
 }
 
 impl CharDef {
@@ -78,6 +96,14 @@ impl CharDef {
             def.name = unquote(info.get("name").unwrap_or(""));
             def.display_name = unquote(info.get("displayname").unwrap_or(""));
             def.author = unquote(info.get("author").unwrap_or(""));
+            if let Some(v) = info.get("localcoord") {
+                let mut it = list(v).into_iter().filter_map(|p| p.parse::<i32>().ok());
+                if let (Some(x), Some(y)) = (it.next(), it.next()) {
+                    if x > 0 && y > 0 {
+                        def.localcoord = [x, y];
+                    }
+                }
+            }
         }
         if let Some(files) = doc.section("files") {
             def.cmd = list(files.get("cmd").unwrap_or(""));
@@ -112,6 +138,8 @@ pub struct LoadedChar {
     pub sff: Option<Sff>,
     pub anims: AnimationTable,
     pub cns: CnsFile,
+    /// Character constants from the CNS (`[Data]`, `[Velocity]`, ...).
+    pub constants: std::collections::BTreeMap<String, f32>,
     pub snd: Option<Snd>,
     pub commands: Vec<CommandDef>,
 }
@@ -186,6 +214,7 @@ impl LoadedChar {
             sff,
             anims,
             cns,
+            constants: ikemen_vm::parse_constants(&cns_text),
             snd,
             commands,
         })

@@ -61,6 +61,12 @@ impl Game {
                 pos: [x, 0.0],
                 ..CharState::default()
             };
+            ch.constants
+                .extend(loaded.constants.iter().map(|(k, v)| (k.clone(), *v)));
+            ch.localcoord = [
+                loaded.def.localcoord[0] as f32,
+                loaded.def.localcoord[1] as f32,
+            ];
             if i == 1 {
                 ch.facing = -1.0;
             }

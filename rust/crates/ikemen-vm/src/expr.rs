@@ -14,6 +14,9 @@ pub enum Expr {
     Float(f32),
     Str(String),
     Ident(String),
+    /// `const(name)` — reads a constant from the character's CNS
+    /// (`[Velocity]`, `[Movement]`, `[Data]`, `[Constants]`, ...).
+    Const(String),
     Unary {
         op: UnaryOp,
         expr: Box<Expr>,
@@ -170,7 +173,10 @@ fn tokenize(input: &str) -> Result<Vec<Token>, ExprError> {
         }
         if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+            // Dotted names are single tokens: `const(velocity.walk.fwd.x)`.
+            while i < chars.len()
+                && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '.')
+            {
                 i += 1;
             }
             out.push(Token::Ident(chars[start..i].iter().collect()));
@@ -358,6 +364,18 @@ impl Parser {
                 self.pos += 1;
                 if self.peek_op() == Some("(") {
                     self.pos += 1;
+                    if name.eq_ignore_ascii_case("const") {
+                        let Some(Token::Ident(path)) = self.peek().cloned() else {
+                            return Err(ExprError::UnexpectedToken(
+                                "expected constant name".to_string(),
+                            ));
+                        };
+                        self.pos += 1;
+                        if !self.eat_op(")") {
+                            return Err(ExprError::UnexpectedToken("expected )".to_string()));
+                        }
+                        return Ok(Expr::Const(path.to_ascii_lowercase()));
+                    }
                     let mut args = Vec::new();
                     if self.peek_op() != Some(")") {
                         loop {

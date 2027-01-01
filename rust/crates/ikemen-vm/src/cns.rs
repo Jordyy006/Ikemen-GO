@@ -306,6 +306,13 @@ fn section_from_pairs(pairs: &[(String, String)]) -> IniSection {
 
 /// M.U.G.E.N two-word trigger names (`vel x`, `vel y`, `pos x`, `pos y`) are
 /// folded to single identifiers the expression parser accepts.
+/// Normalizes MUGEN expression idioms (`vel x` → `velx`,
+/// `command = "x"` → `command("x")`, ...) for both triggers and the
+/// expression-valued parameters of controllers.
+pub fn normalize_expr(src: &str) -> String {
+    normalize_trigger_names(src)
+}
+
 fn normalize_trigger_names(src: &str) -> String {
     let mut s = src.to_string();
     for (from, to) in [
@@ -407,6 +414,69 @@ fn rewrite_command_compares(src: &str) -> String {
         };
         out.push(ch);
         i += ch.len_utf8();
+    }
+    out
+}
+
+/// Extracts numeric character constants (`[Data]`, `[Size]`, `[Velocity]`,
+/// `[Movement]`, `[Constants]`) keyed like the names accepted by `const(...)`
+/// in `src/compiler.go` (`velocity.walk.fwd.x`, `movement.yaccel`, ...).
+pub fn parse_constants(cns: &str) -> std::collections::BTreeMap<String, f32> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut section = String::new();
+    for raw in cns.lines() {
+        let line = raw.split(';').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_ascii_lowercase();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        let nums: Vec<f32> = value
+            .split(',')
+            .filter_map(|p| p.trim().parse::<f32>().ok())
+            .collect();
+        let Some(&first) = nums.first() else {
+            continue;
+        };
+        match section.as_str() {
+            "constants" => {
+                out.insert(key, first);
+            }
+            "data" => {
+                out.insert(format!("data.{key}"), first);
+            }
+            "velocity" => {
+                let base = format!("velocity.{key}");
+                if nums.len() >= 2 {
+                    out.insert(format!("{base}.x"), nums[0]);
+                    out.insert(format!("{base}.y"), nums[1]);
+                    if key == "jump.neu" {
+                        out.insert("velocity.jump.y".to_string(), nums[1]);
+                    }
+                } else {
+                    out.insert(format!("{base}.x"), first);
+                    out.insert(base, first);
+                }
+            }
+            "movement" | "size" => {
+                let base = format!("{section}.{key}");
+                out.insert(base.clone(), first);
+                if nums.len() >= 2 {
+                    out.insert(format!("{base}.x"), nums[0]);
+                    out.insert(format!("{base}.y"), nums[1]);
+                }
+                if nums.len() >= 3 {
+                    out.insert(format!("{base}.z"), nums[2]);
+                }
+            }
+            _ => {}
+        }
     }
     out
 }

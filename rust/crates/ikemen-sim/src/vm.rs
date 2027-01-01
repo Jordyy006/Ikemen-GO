@@ -35,6 +35,15 @@ pub fn run_with(ops: &[Op], ch: &CharState, enemy: Option<&CharState>) -> Result
                 stack.push(eval_ident_with(name, ch, enemy)?);
                 pc += 1;
             }
+            Op::LoadConst(name) => {
+                stack.push(Value::Float(
+                    ch.constants
+                        .get(&name.to_ascii_lowercase())
+                        .copied()
+                        .unwrap_or(0.0),
+                ));
+                pc += 1;
+            }
             Op::Call { name, argc } => {
                 let n = usize::from(*argc);
                 if stack.len() < n {

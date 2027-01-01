@@ -9,7 +9,7 @@ pub mod cns;
 pub mod expr;
 
 pub use cns::{
-    parse_trigger_number, CnsError, CnsFile, Controller, MoveType, Physics, StateDef, StateEntry,
-    StateType, Trigger,
+    normalize_expr, parse_constants, parse_trigger_number, CnsError, CnsFile, Controller, MoveType,
+    Physics, StateDef, StateEntry, StateType, Trigger,
 };
 pub use expr::{parse_expression, BinOp, Expr, ExprError, UnaryOp};

@@ -1305,6 +1305,46 @@ anim = 0
 }
 
 #[test]
+fn const_reference_resolves_character_constants() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, walk]
+type = VelSet
+x = const(velocity.walk.fwd.x)
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.constants.insert("velocity.walk.fwd.x".to_string(), 2.4);
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    assert!((sim.chars[idx].vel[0] - 2.4).abs() < 1e-6);
+}
+
+#[test]
+fn const_resolution_functions_scale_with_localcoord() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, jump]
+type = VelSet
+y = const720p(-8)
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    // 320 / 1280 * -8 = -2
+    assert!((sim.chars[idx].vel[1] + 2.0).abs() < 1e-6);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]

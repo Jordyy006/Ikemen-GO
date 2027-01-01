@@ -177,6 +177,11 @@ pub struct CharState {
     pub commands: Vec<String>,
     /// Per-character vertical acceleration (`yaccel`, 0.44 by default).
     pub gravity: f32,
+    /// Character constants read by `const(...)` (`velocity.walk.fwd.x`,
+    /// `movement.yaccel`, `data.life`, ...).
+    pub constants: std::collections::BTreeMap<String, f32>,
+    /// Character coordinate space (`[Info] localcoord`), 320x240 by default.
+    pub localcoord: [f32; 2],
     pub ctrl: bool,
     /// `var(n)` values.
     pub vars: Vec<i32>,
@@ -263,6 +268,8 @@ impl Default for CharState {
             anim_elem: 0,
             commands: Vec::new(),
             gravity: 0.44,
+            constants: default_constants(),
+            localcoord: [320.0, 240.0],
             ctrl: true,
             vars: vec![0; DEFAULT_VAR_COUNT],
             fvars: vec![0.0; DEFAULT_FVAR_COUNT],
@@ -577,6 +584,42 @@ fn move_type_code(t: MoveType) -> u8 {
         MoveType::H => 2,
         MoveType::U => 3,
     }
+}
+
+/// Default character constants, matching `initConstants` / the struct `init`
+/// methods in `char.go`. A character's CNS sections override these.
+pub fn default_constants() -> std::collections::BTreeMap<String, f32> {
+    let mut c = std::collections::BTreeMap::new();
+    let defaults: &[(&str, f32)] = &[
+        ("data.life", 1000.0),
+        ("data.power", 3000.0),
+        ("data.attack", 100.0),
+        ("data.defence", 100.0),
+        ("data.dizzypoints", 1000.0),
+        ("data.guardpoints", 1000.0),
+        ("data.liedown.time", 60.0),
+        ("data.airjuggle", 15.0),
+        ("data.sparkno", 2.0),
+        ("data.guard.sparkno", 40.0),
+        ("data.fall.defence_up", 50.0),
+        ("data.fall.defence_mul", 1.5),
+        ("movement.yaccel", 0.44),
+        ("movement.stand.friction", 0.85),
+        ("movement.stand.friction.threshold", 2.0),
+        ("movement.crouch.friction", 0.82),
+        ("movement.crouch.friction.threshold", 0.05),
+        ("movement.airjump.num", 1.0),
+        ("movement.airjump.height", 35.0),
+        ("size.xscale", 1.0),
+        ("size.yscale", 1.0),
+        ("size.height", 60.0),
+        ("size.attack.dist", 160.0),
+        ("size.proj.attack.dist", 90.0),
+    ];
+    for (k, v) in defaults {
+        c.insert((*k).to_string(), *v);
+    }
+    c
 }
 
 /// `hash/fnv` New32a.

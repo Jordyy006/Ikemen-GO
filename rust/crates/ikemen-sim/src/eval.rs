@@ -61,6 +61,12 @@ pub fn eval(expr: &Expr, ch: &CharState) -> Result<Value, EvalError> {
         Expr::Float(v) => Ok(Value::Float(*v)),
         Expr::Str(s) => Ok(Value::Str(s.clone())),
         Expr::Ident(name) => eval_ident(name, ch),
+        Expr::Const(name) => Ok(Value::Float(
+            ch.constants
+                .get(&name.to_ascii_lowercase())
+                .copied()
+                .unwrap_or(0.0),
+        )),
         Expr::Unary { op, expr } => {
             let v = eval(expr, ch)?;
             Ok(eval_unary_value(*op, v))
@@ -247,6 +253,20 @@ pub(crate) fn eval_binary_values(op: BinOp, l: Value, r: Value) -> Result<Value,
 pub(crate) fn apply_call(name: &str, args: &[Value], ch: &CharState) -> Result<Value, EvalError> {
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
+        // `constp` in char.go: localcoord.x / resolution * value.
+        "const240p" | "const480p" | "const720p" | "const1080p" => {
+            let base = match lower.as_str() {
+                "const240p" => 320.0,
+                "const480p" => 640.0,
+                "const720p" => 1280.0,
+                _ => 1920.0,
+            };
+            let v = args
+                .first()
+                .ok_or_else(|| EvalError::WrongArity(name.to_string()))?
+                .as_f32();
+            Ok(Value::Float(ch.localcoord[0] / base * v))
+        }
         "var" => {
             let idx = args
                 .first()

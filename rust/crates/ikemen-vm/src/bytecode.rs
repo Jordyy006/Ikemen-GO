@@ -16,6 +16,8 @@ pub enum Op {
     PushStr(String),
     /// Reads a trigger identifier (e.g. `time`, `stateno`) from the char.
     LoadIdent(String),
+    /// Reads a character constant (`const(velocity.walk.fwd.x)`).
+    LoadConst(String),
     /// Calls a builtin with `argc` values already pushed on the stack.
     Call {
         name: String,
@@ -44,6 +46,7 @@ fn emit(expr: &Expr, out: &mut Vec<Op>) {
         Expr::Float(v) => out.push(Op::PushFloat(*v)),
         Expr::Str(s) => out.push(Op::PushStr(s.clone())),
         Expr::Ident(name) => out.push(Op::LoadIdent(name.clone())),
+        Expr::Const(name) => out.push(Op::LoadConst(name.clone())),
         Expr::Unary { op, expr } => {
             emit(expr, out);
             out.push(Op::Unary(*op));

@@ -288,12 +288,14 @@ impl StateTable {
                         } else {
                             raw.to_string()
                         };
-                        let expr = parse_expression(&source).map_err(|e| CompileError::Param {
-                            state: entry.def.number,
-                            controller: ctrl.name.clone(),
-                            param: (*name).to_string(),
-                            message: e.to_string(),
-                        })?;
+                        let normalized = ikemen_vm::normalize_expr(&source);
+                        let expr =
+                            parse_expression(&normalized).map_err(|e| CompileError::Param {
+                                state: entry.def.number,
+                                controller: ctrl.name.clone(),
+                                param: (*name).to_string(),
+                                message: e.to_string(),
+                            })?;
                         params.insert((*name).to_string(), compile(&expr));
                     }
                 }
