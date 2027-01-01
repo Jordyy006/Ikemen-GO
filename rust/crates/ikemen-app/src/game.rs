@@ -381,8 +381,8 @@ Clsn2: 1
             dir.join("select.def"),
             format!(
                 "[Characters]\n{}\n{}\n[ExtraStages]\nstages/test\n",
-                p1.replace('\\\\', "/"),
-                p2.replace('\\\\', "/")
+                p1.replace('\\', "/"),
+                p2.replace('\\', "/")
             ),
         )
         .unwrap();
