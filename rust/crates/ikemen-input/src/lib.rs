@@ -495,6 +495,51 @@ time = 15
     }
 
     #[test]
+    fn supports_or_logic_in_a_command_step() {
+        let def = CommandDef {
+            name: "a-or-b".into(),
+            tokens: vec!["a|b".into()],
+            time: 5,
+            buffer_time: 1,
+        };
+        let mut buf = CommandBuffer::new(10);
+        buf.push(PadState {
+            b: true,
+            ..PadState::default()
+        });
+        assert!(buf.matches(&def));
+    }
+
+    #[test]
+    fn slash_charge_time_requires_sustained_hold() {
+        let def = CommandDef {
+            name: "hold-three-a".into(),
+            tokens: vec!["/3a".into()],
+            time: 5,
+            buffer_time: 1,
+        };
+        let mut enough = CommandBuffer::new(10);
+        for _ in 0..3 {
+            enough.push(PadState {
+                a: true,
+                ..PadState::default()
+            });
+        }
+        assert!(enough.matches(&def));
+
+        let mut too_short = CommandBuffer::new(10);
+        too_short.push(PadState {
+            a: true,
+            ..PadState::default()
+        });
+        too_short.push(PadState {
+            a: true,
+            ..PadState::default()
+        });
+        assert!(!too_short.matches(&def));
+    }
+
+    #[test]
     fn honors_command_buffer_time_after_button_release() {
         let def = CommandDef {
             name: "buffered-a".into(),
