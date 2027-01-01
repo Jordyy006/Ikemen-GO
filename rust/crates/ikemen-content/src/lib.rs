@@ -723,8 +723,9 @@ impl Stage {
             .filter(|name| !name.is_empty());
 
         let data_dir = find_data_dir(dir);
-        let resolve_stage_file =
-            |name: &str| resolve_search_file(name, &[dir, Path::new(""), &data_dir], None);
+        let resolve_stage_file = |name: &str| {
+            resolve_search_file(name, &[dir, Path::new(""), &data_dir], Some("stages/"))
+        };
         let sff = match spr_name {
             Some(name) => Some(
                 Sff::open(&read_bytes(&resolve_stage_file(&name))?, SffKind::Stage)
@@ -923,6 +924,29 @@ mod screenpack_tests {
         assert_eq!(chars[0].options, vec!["stage=stages/dojo.def", "order=1"]);
         assert_eq!(stages[0].definition, "stages/dojo.def");
         assert_eq!(stages[0].options, vec!["order=2"]);
+    }
+
+    #[test]
+    fn stage_asset_lookup_uses_default_stages_directory() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "ikemen-stage-asset-search-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let motif_dir = root.join("motif");
+        let data_dir = root.join("data");
+        fs::create_dir_all(&motif_dir).unwrap();
+        fs::create_dir_all(data_dir.join("stages")).unwrap();
+        fs::write(data_dir.join("stages/background.sff"), []).unwrap();
+
+        let path = resolve_search_file(
+            "background.sff",
+            &[&motif_dir, Path::new(""), &data_dir],
+            Some("stages/"),
+        );
+        assert_eq!(path, data_dir.join("stages/background.sff"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
