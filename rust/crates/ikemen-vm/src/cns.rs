@@ -615,7 +615,17 @@ mod merge_tests {
     fn duplicate_state_defs_inside_one_file_are_skipped() {
         let mut combined = CnsFile::default();
         combined.merge_file(parse(
-            "[Statedef 200]\\ntype = S\\n[State 200, first]\\ntype = Null\\ntrigger1 = 1\\n[Statedef 200]\\ntype = A\\n[State 200, duplicate]\\ntype = Null\\ntrigger1 = 1\\n",
+            r#"[Statedef 200]
+type = S
+[State 200, first]
+type = Null
+trigger1 = 1
+[Statedef 200]
+type = A
+[State 200, duplicate]
+type = Null
+trigger1 = 1
+"#,
         ));
 
         assert_eq!(combined.states.len(), 1);
@@ -627,17 +637,29 @@ mod merge_tests {
     fn negative_states_merge_controllers_across_files_but_ignore_header_params() {
         let mut combined = CnsFile::default();
         combined.merge_file(parse(
-            "[Statedef -1]\\ntype = A\\nmovetype = A\\n[State -1, first]\\ntype = Null\\ntrigger1 = 1\\n",
+            r#"[Statedef -1]
+type = A
+movetype = A
+[State -1, first]
+type = Null
+trigger1 = 1
+"#,
         ));
         combined.merge_file(parse(
-            "[Statedef -1]\\ntype = C\\nmovetype = H\\n[State -1, second]\\ntype = Null\\ntrigger1 = 1\\n",
+            r#"[Statedef -1]
+type = C
+movetype = H
+[State -1, second]
+type = Null
+trigger1 = 1
+"#,
         ));
 
         assert_eq!(combined.states.len(), 1);
         let state = &combined.states[0];
         assert_eq!(state.def.state_type, None);
         assert_eq!(state.def.move_type, None);
-        assert!(state.def.params.is_empty());
+        assert!(state.def.params.entries.is_empty());
         assert_eq!(state.controllers.len(), 2);
     }
 
@@ -645,10 +667,20 @@ mod merge_tests {
     fn positive_states_keep_the_first_definition_across_files() {
         let mut combined = CnsFile::default();
         combined.merge_file(parse(
-            "[Statedef 200]\\ntype = S\\n[State 200, first]\\ntype = Null\\ntrigger1 = 1\\n",
+            r#"[Statedef 200]
+type = S
+[State 200, first]
+type = Null
+trigger1 = 1
+"#,
         ));
         combined.merge_file(parse(
-            "[Statedef 200]\\ntype = A\\n[State 200, second]\\ntype = Null\\ntrigger1 = 1\\n",
+            r#"[Statedef 200]
+type = A
+[State 200, second]
+type = Null
+trigger1 = 1
+"#,
         ));
 
         assert_eq!(combined.states.len(), 1);
