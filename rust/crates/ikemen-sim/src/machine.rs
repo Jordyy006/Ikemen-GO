@@ -1464,7 +1464,49 @@ impl Sim {
         }
     }
 
+    /// Common state `-1` runs every tick before the current state
+    /// (`Char.actionRun` in `char.go`). A `ChangeState` from it applies before
+    /// the current state's controllers run.
+    fn run_common_state(&mut self, i: usize, common_no: i32) -> Result<(), EvalError> {
+        let state = self.state_table_for(i).states.get(&common_no).cloned();
+        let Some(state) = state else {
+            return Ok(());
+        };
+        for ctrl in &state.controllers {
+            let enemy = if i == 0 {
+                self.chars.get(1)
+            } else {
+                self.chars.first()
+            };
+            if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+                continue;
+            }
+            let result = if ctrl.name.starts_with("target") {
+                run_target_controller(ctrl, &mut self.chars, i)
+            } else {
+                apply(ctrl, &mut self.chars[i])
+            };
+            if let Err(e) = result {
+                self.warnings.insert(e.to_string());
+            }
+            if self.chars[i].pending_state.is_some() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
+        // Common state -1 runs first each tick.
+        self.run_common_state(i, -1)?;
+        let common_changed = self.chars[i].pending_state.is_some();
+        if common_changed {
+            self.chars[i].apply_pending_state();
+            self.chars[i].hitdef = None;
+            self.chars[i].hitstun = 0;
+            self.chars[i].state.ps.clear();
+            self.enter_state(i)?;
+        }
         let state_no = self.chars[i].state.no;
         let state = self.state_table_for(i).states.get(&state_no).cloned();
         if let Some(state) = state {
@@ -1528,7 +1570,7 @@ impl Sim {
             self.chars[i].hitstun = 0;
             self.chars[i].state.ps.clear();
             self.enter_state(i)?;
-        } else {
+        } else if !common_changed {
             self.chars[i].state.time += 1;
             self.chars[i].anim_time += 1;
         }

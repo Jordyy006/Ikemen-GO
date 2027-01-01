@@ -1266,6 +1266,45 @@ trigger1 = time = 0
 }
 
 #[test]
+fn common_state_minus_one_runs_and_changes_state() {
+    let cns = "\
+[Statedef 0]
+type = S
+physics = S
+anim = 0
+[State 0, wait]
+type = VarSet
+v = 0
+value = 1
+trigger1 = time = 0
+
+[Statedef -1]
+[State -1, punch]
+type = ChangeState
+value = 200
+trigger1 = command = \"punch\"
+
+[Statedef 200]
+type = S
+movetype = A
+physics = S
+anim = 0
+";
+    let table = compiled(cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let mut ch = CharState::default();
+    ch.commands = vec!["punch".to_string()];
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    // State -1 handled the command and switched to state 200.
+    assert_eq!(sim.chars[idx].state.no, 200);
+    // The state-0 controller did not run on that tick.
+    assert_eq!(sim.chars[idx].vars[0], 0);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
