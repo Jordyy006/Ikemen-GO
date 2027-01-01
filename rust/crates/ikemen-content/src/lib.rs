@@ -952,7 +952,7 @@ mod screenpack_tests {
         fs::write(dir.join("custom/fight.def"), "[Files]\n").unwrap();
         fs::write(
             dir.join("data/stages/castle.def"),
-            "[Info]\nname = Castle\nauthor = Test\n[StageInfo]\nlocalcoord = 640, 480\n[PlayerInfo]\np1startx = -110\np1starty = 5\np1facing = 1\np2startx = 135\np2starty = -3\np2facing = -1\n[BG 0]\ntype = normal\nspriteno = 1, 0\nstart = 12, 24\ndelta = 0.5, 1\ntile = 1, 0\n",
+            "[Info]\nname = Castle\nauthor = Test\n[StageInfo]\nlocalcoord = 640, 480\n[PlayerInfo]\np1startx = -110\np1starty = 5\np1facing = 1\np2startx = 135\np2starty = -3\np2facing = -1\n[BG 0]\ntype = normal\nspriteno = 1, 0\nstart = 12.5, 24.25\ndelta = 0.5, 1\ntile = 1, 0\n",
         )
         .unwrap();
 
