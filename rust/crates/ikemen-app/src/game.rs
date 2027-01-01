@@ -94,9 +94,9 @@ impl Game {
             .as_ref()
             .map(|stage| {
                 (
-                    stage.player_start.map(|position| {
-                        [position[0] as f32, position[1] as f32]
-                    }),
+                    stage
+                        .player_start
+                        .map(|position| [position[0] as f32, position[1] as f32]),
                     stage.player_facing.map(|facing| facing as f32),
                 )
             })
@@ -140,7 +140,11 @@ impl Game {
         if input.reset {
             self.sim.start_round();
             for (index, ch) in self.sim.chars.iter_mut().enumerate() {
-                let position = self.spawn_positions.get(index).copied().unwrap_or([0.0, 0.0]);
+                let position = self
+                    .spawn_positions
+                    .get(index)
+                    .copied()
+                    .unwrap_or([0.0, 0.0]);
                 let facing = self.spawn_facing.get(index).copied().unwrap_or(1.0);
                 ch.life = LIFE;
                 ch.pos = position;
