@@ -159,25 +159,6 @@ fn load_key_bindings() -> [KeyBindings; 2] {
     bindings
 }
 
-#[cfg(test)]
-mod key_config_tests {
-    use super::*;
-
-    #[test]
-    fn applies_user_keyboard_bindings_and_not_used_keys() {
-        let mut bindings = [KeyBindings::default(), KeyBindings::default()];
-        apply_key_config(
-            "[Keys_P1]\nup = i\na = k\nb = Not used\n[Keys_P2]\nleft = LBRACKET\nstart = RSHIFT\n",
-            &mut bindings,
-        );
-        assert_eq!(bindings[0].up.unwrap().0, VK_I.0);
-        assert_eq!(bindings[0].a.unwrap().0, VK_K.0);
-        assert!(bindings[0].b.is_none());
-        assert_eq!(bindings[1].left.unwrap().0, 0xDB);
-        assert_eq!(bindings[1].start.unwrap().0, VK_RSHIFT.0);
-    }
-}
-
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if msg == WM_DESTROY {
         PostQuitMessage(0);
@@ -341,5 +322,25 @@ pub fn run(mut game: Game) -> Result<()> {
             );
             swap.Present(0, DXGI_PRESENT(0)).ok()?;
         }
+    }
+}
+
+
+#[cfg(test)]
+mod key_config_tests {
+    use super::*;
+
+    #[test]
+    fn applies_user_keyboard_bindings_and_not_used_keys() {
+        let mut bindings = [KeyBindings::default(), KeyBindings::default()];
+        apply_key_config(
+            "[Keys_P1]\nup = i\na = k\nb = Not used\n[Keys_P2]\nleft = LBRACKET\nstart = RSHIFT\n",
+            &mut bindings,
+        );
+        assert_eq!(bindings[0].up.unwrap().0, VK_I.0);
+        assert_eq!(bindings[0].a.unwrap().0, VK_K.0);
+        assert!(bindings[0].b.is_none());
+        assert_eq!(bindings[1].left.unwrap().0, 0xDB);
+        assert_eq!(bindings[1].start.unwrap().0, VK_RSHIFT.0);
     }
 }
