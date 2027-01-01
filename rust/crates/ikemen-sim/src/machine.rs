@@ -11,9 +11,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use ikemen_air::{frame_at, frame_index_at, AnimFrame, AnimationTable};
-use ikemen_state::{CharState, Entity, EntityKind, GameState, HitDefRun, MoveType, RoundState};
+use ikemen_state::{CharState, Entity, EntityKind, GameState, HitDefRun, RoundState};
 use ikemen_vm::bytecode::{compile, Op};
-use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
+use ikemen_vm::{parse_expression, CnsFile, MoveType, Physics, StateDef, StateType};
 use thiserror::Error;
 
 use crate::eval::{eval, EvalError, Value};
