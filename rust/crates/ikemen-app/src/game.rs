@@ -31,6 +31,7 @@ pub struct Game {
     stage: Option<Stage>,
     spawn_positions: [[f32; 2]; 2],
     spawn_facing: [f32; 2],
+    max_life: [i32; 2],
     commands: [Vec<CommandDef>; 2],
     command_buffers: [CommandBuffer; 2],
     pub canvas: Canvas,
@@ -106,12 +107,27 @@ impl Game {
             .unwrap_or(([[-70.0, 0.0], [70.0, 0.0]], [1.0, -1.0]));
         let mut sim = Sim::new(StateTable::default());
         let mut sffs = Vec::new();
+        let mut max_life = [LIFE; 2];
         let mut commands: [Vec<CommandDef>; 2] = [Vec::new(), Vec::new()];
         for (i, loaded) in [p1, p2].into_iter().enumerate() {
             commands[i] = loaded.commands.clone();
+            max_life[i] = loaded
+                .constants
+                .get("data.life")
+                .copied()
+                .map(|value| value.round() as i32)
+                .filter(|value| *value > 0)
+                .unwrap_or(LIFE);
+            let gravity = loaded
+                .constants
+                .get("movement.yaccel")
+                .copied()
+                .filter(|value| *value > 0.0)
+                .unwrap_or(0.44);
             let table = StateTable::from_cns(&loaded.cns).map_err(|e| format!("cns: {e:?}"))?;
             let mut ch = CharState {
-                life: LIFE,
+                life: max_life[i],
+                gravity,
                 pos: spawn_positions[i],
                 ..CharState::default()
             };
@@ -131,6 +147,7 @@ impl Game {
             stage,
             spawn_positions,
             spawn_facing,
+            max_life,
             commands,
             command_buffers: std::array::from_fn(|_| CommandBuffer::new(60)),
             canvas: Canvas::new(WIDTH, HEIGHT),
@@ -148,7 +165,7 @@ impl Game {
                     .copied()
                     .unwrap_or([0.0, 0.0]);
                 let facing = self.spawn_facing.get(index).copied().unwrap_or(1.0);
-                ch.life = LIFE;
+                ch.life = self.max_life.get(index).copied().unwrap_or(LIFE);
                 ch.pos = position;
                 ch.vel = [0.0, 0.0];
                 ch.facing = facing;
