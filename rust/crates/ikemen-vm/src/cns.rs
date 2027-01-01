@@ -601,3 +601,58 @@ fn build_controller(source: &str, pairs: Vec<(String, String)>) -> Result<Contro
         source: source.to_string(),
     })
 }
+
+
+#[cfg(test)]
+mod merge_tests {
+    use super::{CnsFile, StateType};
+
+    fn parse(source: &str) -> CnsFile {
+        CnsFile::parse(source).expect("valid CNS fixture")
+    }
+
+    #[test]
+    fn duplicate_state_defs_inside_one_file_are_skipped() {
+        let mut combined = CnsFile::default();
+        combined.merge_file(parse(
+            "[Statedef 200]\\ntype = S\\n[State 200, first]\\ntype = Null\\ntrigger1 = 1\\n[Statedef 200]\\ntype = A\\n[State 200, duplicate]\\ntype = Null\\ntrigger1 = 1\\n",
+        ));
+
+        assert_eq!(combined.states.len(), 1);
+        assert_eq!(combined.states[0].def.state_type, Some(StateType::S));
+        assert_eq!(combined.states[0].controllers.len(), 1);
+    }
+
+    #[test]
+    fn negative_states_merge_controllers_across_files_but_ignore_header_params() {
+        let mut combined = CnsFile::default();
+        combined.merge_file(parse(
+            "[Statedef -1]\\ntype = A\\nmovetype = A\\n[State -1, first]\\ntype = Null\\ntrigger1 = 1\\n",
+        ));
+        combined.merge_file(parse(
+            "[Statedef -1]\\ntype = C\\nmovetype = H\\n[State -1, second]\\ntype = Null\\ntrigger1 = 1\\n",
+        ));
+
+        assert_eq!(combined.states.len(), 1);
+        let state = &combined.states[0];
+        assert_eq!(state.def.state_type, None);
+        assert_eq!(state.def.move_type, None);
+        assert!(state.def.params.is_empty());
+        assert_eq!(state.controllers.len(), 2);
+    }
+
+    #[test]
+    fn positive_states_keep_the_first_definition_across_files() {
+        let mut combined = CnsFile::default();
+        combined.merge_file(parse(
+            "[Statedef 200]\\ntype = S\\n[State 200, first]\\ntype = Null\\ntrigger1 = 1\\n",
+        ));
+        combined.merge_file(parse(
+            "[Statedef 200]\\ntype = A\\n[State 200, second]\\ntype = Null\\ntrigger1 = 1\\n",
+        ));
+
+        assert_eq!(combined.states.len(), 1);
+        assert_eq!(combined.states[0].def.state_type, Some(StateType::S));
+        assert_eq!(combined.states[0].controllers.len(), 1);
+    }
+}
