@@ -313,6 +313,11 @@ impl CommandBuffer {
         let buffer_window = (def.buffer_time.max(1) as usize).min(len);
         let first_end = len - buffer_window;
         let sequence = def.time.max(1) as usize;
+        let step_window = if def.step_time > 0 {
+            def.step_time as usize
+        } else {
+            sequence
+        };
         let last = def.tokens.len() - 1;
 
         for end in (first_end..len).rev() {
@@ -339,9 +344,11 @@ impl CommandBuffer {
                         break;
                     }
                 } else {
+                    let min_step = last_match.saturating_sub(step_window);
+                    let min_candidate = min_index.max(min_step);
                     let mut candidate = last_match;
                     let mut found = None;
-                    while candidate > min_index {
+                    while candidate > min_candidate {
                         candidate -= 1;
                         if token_matches_at(&def.tokens[token_index - 1], &self.frames, candidate) {
                             found = Some(candidate);
@@ -635,6 +642,39 @@ time = 15
         }
         too_short.push(PadState::default());
         assert!(!too_short.matches(&def));
+    }
+
+    #[test]
+    fn honors_step_time_between_command_steps() {
+        let def = CommandDef {
+            name: "timed-qcf".into(),
+            tokens: vec!["D".into(), "DF".into(), "F".into(), "a".into()],
+            time: 10,
+            step_time: 2,
+            buffer_time: 1,
+        };
+        let mut too_slow = CommandBuffer::new(20);
+        too_slow.push(PadState {
+            down: true,
+            ..PadState::default()
+        });
+        too_slow.push(PadState::default());
+        too_slow.push(PadState::default());
+        too_slow.push(PadState {
+            down: true,
+            forward: true,
+            ..PadState::default()
+        });
+        too_slow.push(PadState {
+            forward: true,
+            ..PadState::default()
+        });
+        too_slow.push(PadState {
+            forward: true,
+            a: true,
+            ..PadState::default()
+        });
+        assert!(!too_slow.matches(&def));
     }
 
     #[test]
