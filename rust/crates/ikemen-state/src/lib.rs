@@ -68,9 +68,11 @@ impl StateState {
 
 /// Running state of an active `HitDef` controller (`HitDef` in `char.go`,
 /// reduced to the fields the combat loop needs so far).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HitDefRun {
     pub damage: i32,
+    /// Second `damage` value: damage dealt on a guarded hit.
+    pub guard_damage: i32,
     /// A hit already connected: this hitdef activation cannot hit again.
     pub already_hit: bool,
     /// `hittime`: hitstun applied on hit.
@@ -79,6 +81,14 @@ pub struct HitDefRun {
     pub pause_attacker: i32,
     /// `pausetime` second value: hitpause of the defender.
     pub pause_defender: i32,
+    /// `hitflag` letters (default `MAF`): H/L/A/F/M.
+    pub hitflag: String,
+    /// `guardflag` letters (default `MA`): H/L/A/M.
+    pub guardflag: String,
+    /// `air.velocity` knockback for an airborne defender.
+    pub air_velocity: [f32; 2],
+    /// `ground.velocity` knockback for a grounded defender.
+    pub ground_velocity: [f32; 2],
 }
 
 /// Default number of integer/fvar variables per character.
@@ -336,10 +346,23 @@ impl GameState {
                 Some(h) => {
                     bytes.push(1);
                     bytes.extend_from_slice(&h.damage.to_le_bytes());
+                    bytes.extend_from_slice(&h.guard_damage.to_le_bytes());
                     bytes.push(u8::from(h.already_hit));
                     bytes.extend_from_slice(&h.hittime.to_le_bytes());
                     bytes.extend_from_slice(&h.pause_attacker.to_le_bytes());
                     bytes.extend_from_slice(&h.pause_defender.to_le_bytes());
+                    for flag in [&h.hitflag, &h.guardflag] {
+                        bytes.extend_from_slice(&(flag.len() as u32).to_le_bytes());
+                        bytes.extend_from_slice(flag.as_bytes());
+                    }
+                    for v in [
+                        h.air_velocity[0],
+                        h.air_velocity[1],
+                        h.ground_velocity[0],
+                        h.ground_velocity[1],
+                    ] {
+                        bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+                    }
                 }
                 None => bytes.push(0),
             }

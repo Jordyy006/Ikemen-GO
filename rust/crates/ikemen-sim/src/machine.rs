@@ -464,6 +464,12 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "hitdef" => {
             let damage = param_i32(ctrl, "damage", ch)?.unwrap_or(0);
+            let guard_damage = ctrl
+                .raw_params
+                .get("damage")
+                .and_then(|raw| raw.split(',').nth(1))
+                .and_then(|s| s.trim().parse::<i32>().ok())
+                .unwrap_or(0);
             let hittime = param_i32(ctrl, "hittime", ch)?.unwrap_or(12).max(0);
             let mut pauses = [3i32, 3i32];
             if let Some(raw) = ctrl.raw_params.get("pausetime") {
@@ -476,12 +482,29 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                     pauses[1] = b.max(0);
                 }
             }
+            let flag = |name: &str, default: &str| -> String {
+                ctrl.raw_params
+                    .get(name)
+                    .map(|s| s.trim().to_ascii_uppercase())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| default.to_string())
+            };
+            let parse_vel = |name: &str| -> Option<[f32; 2]> {
+                let raw = ctrl.raw_params.get(name)?;
+                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
+                Some([it.next()?, it.next()?])
+            };
             ch.hitdef = Some(HitDefRun {
                 damage,
+                guard_damage,
                 already_hit: false,
                 hittime,
                 pause_attacker: pauses[0],
                 pause_defender: pauses[1],
+                hitflag: flag("hitflag", "MAF"),
+                guardflag: flag("guardflag", "MA"),
+                air_velocity: parse_vel("air.velocity").unwrap_or([2.0, -4.0]),
+                ground_velocity: parse_vel("ground.velocity").unwrap_or([2.0, -4.0]),
             });
             Ok(ExecResult::Executed)
         }
@@ -731,6 +754,19 @@ fn world_boxes(boxes: &[[f32; 4]], pos: [f32; 2], facing: f32) -> Vec<[f32; 4]> 
             [pos[0] + x1, pos[1] + b[1], pos[0] + x2, pos[1] + b[3]]
         })
         .collect()
+}
+
+/// `hitflag` / `guardflag` letter check against the defender's state type:
+/// H = standing, L = crouching, A = airborne, F = lying, M = any ground posture.
+fn flag_allows(flag: &str, st: StateType) -> bool {
+    let f = flag.to_ascii_uppercase();
+    match st {
+        StateType::S => f.contains('H') || f.contains('M'),
+        StateType::C => f.contains('L') || f.contains('M'),
+        StateType::A => f.contains('A') || f.contains('M'),
+        StateType::L => f.contains('F') || f.contains('M'),
+        _ => f.contains('M'),
+    }
 }
 
 fn boxes_overlap(a: &[[f32; 4]], b: &[[f32; 4]]) -> bool {
@@ -1230,6 +1266,11 @@ impl Sim {
                 if !boxes_overlap(&atk, &hurt) {
                     continue;
                 }
+                let def_type = self.chars[d].state.state_type;
+                // `hitflag`: the defender's posture must be hittable.
+                if !flag_allows(&hd.hitflag, def_type) {
+                    continue;
+                }
                 let facing = self.chars[a].facing;
                 if let Some(h) = self.chars[a].hitdef.as_mut() {
                     h.already_hit = true;
@@ -1238,11 +1279,16 @@ impl Sim {
                 if !self.chars[a].targets.contains(&d) && self.chars[a].targets.len() < 8 {
                     self.chars[a].targets.push(d);
                 }
-                // Guard: a guarding defender facing the attacker blocks the hit.
-                if self.chars[d].guarding && self.chars[d].facing * facing < 0.0 {
+                // Guard: a guarding defender facing the attacker blocks the hit
+                // when `guardflag` allows its posture.
+                if self.chars[d].guarding
+                    && self.chars[d].facing * facing < 0.0
+                    && flag_allows(&hd.guardflag, def_type)
+                {
                     self.chars[a].hitpause = 2;
                     let def = &mut self.chars[d];
                     def.hitpause = 2;
+                    def.life = def.life.saturating_sub(hd.guard_damage);
                     def.vel[0] = facing * def.facing; // small block pushback
                     continue;
                 }
@@ -1259,15 +1305,20 @@ impl Sim {
                     self.chars[a].pos[0] -= facing * excess;
                 }
                 self.chars[a].hitpause = hd.pause_attacker;
+                let (hit_state, hit_vel) = match def_type {
+                    StateType::A => (5020, hd.air_velocity),
+                    StateType::C => (5001, hd.ground_velocity),
+                    _ => (5000, hd.ground_velocity),
+                };
                 let def = &mut self.chars[d];
                 def.life = def.life.saturating_sub(hd.damage);
                 def.state.prev_no = def.state.no;
-                def.state.no = 5000;
+                def.state.no = hit_state;
                 def.state.time = 0;
                 def.state.ps.clear();
-                def.anim_no = 5000;
+                def.anim_no = hit_state;
                 def.anim_time = 0;
-                def.vel = [facing * def.facing * 2.0, -4.0];
+                def.vel = [facing * def.facing * hit_vel[0], hit_vel[1]];
                 def.hitdef = None;
                 def.hitstun = hd.hittime;
                 def.hitpause = hd.pause_defender;

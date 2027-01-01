@@ -429,7 +429,8 @@ fn guarding_defender_blocks_front_hits() {
     sim.tick().unwrap();
     sim.tick().unwrap();
     sim.tick().unwrap();
-    assert_eq!(sim.chars[ib].life, 100);
+    // `damage = 30, 10`: a guarded hit only takes the guard damage (10).
+    assert_eq!(sim.chars[ib].life, 90);
     assert_eq!(sim.chars[ib].state.no, 0);
     assert_eq!(sim.chars[ib].hitpause, 2);
     assert_eq!(sim.chars[ib].vel[0], -1.0);
@@ -884,6 +885,66 @@ trigger1 = animelem = 1
     assert_eq!(sim.chars[idx].vars[0], 1);
     assert_eq!(sim.chars[idx].vars[1], 1);
     assert_eq!(sim.chars[idx].anim_elem, 1);
+}
+
+#[test]
+fn hitflag_gates_the_hit_and_crouching_uses_state_5001() {
+    let cns = "\
+[Statedef 0]
+type = S
+physics = S
+anim = 0
+
+[State 0, attack]
+type = ChangeState
+value = 200
+trigger1 = time = 1 && power > 0
+
+[Statedef 200]
+type = A
+movetype = A
+physics = S
+anim = 200
+
+[State 200, hit]
+type = HitDef
+damage = 30
+hitflag = L
+trigger1 = time = 0
+
+[Statedef 5001]
+type = C
+anim = 5000
+";
+    let table = compiled(cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let a = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    let _ia = sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    // B is standing: `hitflag = L` rejects the hit.
+    assert_eq!(sim.chars[ib].life, 100);
+
+    // B crouches: the hit lands and the crouching hit state 5001 is used.
+    sim.chars[ib].state.state_type = ikemen_vm::StateType::C;
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 70);
+    assert_eq!(sim.chars[ib].state.no, 5001);
 }
 
 #[test]
