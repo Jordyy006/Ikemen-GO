@@ -351,13 +351,13 @@ impl StateTable {
                     // are first-definition-wins.
                     let existing = Arc::make_mut(slot.get_mut());
                     if compiled.def.state_type.is_some() {
-                        existing.def.state_type = compiled.def.state_type.clone();
+                        existing.def.state_type = compiled.def.state_type;
                     }
                     if compiled.def.move_type.is_some() {
-                        existing.def.move_type = compiled.def.move_type.clone();
+                        existing.def.move_type = compiled.def.move_type;
                     }
                     if compiled.def.physics.is_some() {
-                        existing.def.physics = compiled.def.physics.clone();
+                        existing.def.physics = compiled.def.physics;
                     }
                     if compiled.def.anim.is_some() {
                         existing.def.anim = compiled.def.anim.clone();
