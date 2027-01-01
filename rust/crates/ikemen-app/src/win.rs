@@ -325,7 +325,6 @@ pub fn run(mut game: Game) -> Result<()> {
     }
 }
 
-
 #[cfg(test)]
 mod key_config_tests {
     use super::*;
