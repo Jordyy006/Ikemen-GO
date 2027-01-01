@@ -95,7 +95,9 @@ pub fn token_held(tok: &str, pad: &PadState) -> bool {
         "DR" => pad.down && pad.right,
         "UL" => pad.up && pad.left,
         "UR" => pad.up && pad.right,
-        "N" => !pad.left && !pad.right && !pad.up && !pad.down,
+        "N" => {
+            !pad.left && !pad.right && !pad.back && !pad.forward && !pad.up && !pad.down
+        },
         _ => false,
     }
 }
@@ -260,7 +262,7 @@ time = 15
         });
         buf.push(PadState {
             down: true,
-            right: true,
+            forward: true,
             ..PadState::default()
         });
         buf.push(PadState {
@@ -282,7 +284,7 @@ time = 15
         });
         buf2.push(PadState {
             down: true,
-            right: true,
+            forward: true,
             ..PadState::default()
         });
         buf2.push(PadState {
@@ -304,6 +306,19 @@ time = 15
         pad.d = true;
         assert!(token_held("d", &pad));
         assert!(token_held("D", &pad));
+    }
+
+    #[test]
+    fn keeps_screen_left_right_distinct_from_forward_back() {
+        let pad = PadState {
+            left: true,
+            forward: true,
+            ..PadState::default()
+        };
+        assert!(token_held("L", &pad));
+        assert!(token_held("F", &pad));
+        assert!(!token_held("B", &pad));
+        assert!(!token_held("R", &pad));
     }
 
     #[test]
