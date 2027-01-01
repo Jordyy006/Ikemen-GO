@@ -368,6 +368,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const TEST_CNS: &str = "\
+[Data]
+life = 700
+
 [Statedef 0]
 type = S
 physics = S
@@ -464,7 +467,8 @@ Clsn2: 1
         for _ in 0..6 {
             game.tick(Input::default()).unwrap();
         }
-        assert_eq!(game.sim.chars[1].life, LIFE - 80);
+        assert_eq!(game.sim.chars[0].life, 700);
+        assert_eq!(game.sim.chars[1].life, 620);
         game.draw();
         let _ = fs::remove_dir_all(&dir);
     }
