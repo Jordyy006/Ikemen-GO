@@ -741,6 +741,7 @@ type Renderer_D3D11 struct {
 	modelRaster    unsafe.Pointer
 	modelInPass    bool
 	modelDrawCount uint64
+	modelPackLogged bool
 }
 
 func newD3D11Renderers() (Renderer, FontRenderer) {

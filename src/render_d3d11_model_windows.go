@@ -1116,6 +1116,13 @@ func (r *Renderer_D3D11) buildModelVertexBuffer(numVertices, vertAttrOffset uint
 			v.Outline = pull(offOut, i, 4)
 		}
 	}
+	if !r.modelPackLogged && n > 0 {
+		r.modelPackLogged = true
+		LogMessage("[D3D11] model pack: dataLen=%d off=%d n=%d v0.pos=(%.3f,%.3f,%.3f) v0.uv=(%.3f,%.3f) v0.color=(%.2f,%.2f,%.2f,%.2f) flags=(uv=%v nrm=%v tan=%v col=%v j0=%v j1=%v out=%v)",
+			len(data), vertAttrOffset, n, out[0].Pos[0], out[0].Pos[1], out[0].Pos[2],
+			out[0].UV[0], out[0].UV[1], out[0].Color[0], out[0].Color[1], out[0].Color[2], out[0].Color[3],
+			useUV, useNormal, useTangent, useVertColor, useJoint0, useJoint1, useOutlineAttribute)
+	}
 	syscall.SyscallN(r.ctx.Vtbl.Unmap, r.ctxPtr(), uintptr(r.modelPackedVB), 0)
 }
 
@@ -1194,11 +1201,20 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 
 	r.modelDrawCount++
 	if r.modelDrawCount <= 3 || r.modelDrawCount%120 == 0 {
-		LogMessage("[D3D11] model draw #%d count=%d offset=%d buf=%d flags=(tex=%.0f nmap=%.0f unlit=%.0f alpha=%.0f) misc=(%.2f,%.2f) light0=(%.2f,%.2f,%.2f)",
+		srvOK := false
+		if t := r.modelTexPS[0]; t != nil && t.srv != nil {
+			srvOK = true
+		}
+		LogMessage("[D3D11] model draw #%d count=%d offset=%d buf=%d flags=(tex=%.0f nmap=%.0f unlit=%.0f alpha=%.0f thr=%.2f) misc=(%.2f,%.2f) light0=(%.2f,%.2f,%.2f) base=(%.2f,%.2f,%.2f,%.2f) mult=(%.2f,%.2f,%.2f) add=(%.2f,%.2f,%.2f) fr=(%.2f,%.2f,%.2f) uvT=(%.2f,%.2f,%.2f) srv=%v",
 			r.modelDrawCount, count, offset, r.modelActiveBuf,
-			r.modelCBData.Flags[0], r.modelCBData.Flags[1], r.modelCBData.Flags2[0], r.modelCBData.Flags[1],
+			r.modelCBData.Flags[0], r.modelCBData.Flags[1], r.modelCBData.Flags2[0], r.modelCBData.Flags[1], r.modelCBData.Flags2[2],
 			r.modelCBData.Misc[0], r.modelCBData.Misc[1],
-			r.modelCBData.Lights[0][1][0], r.modelCBData.Lights[0][1][1], r.modelCBData.Lights[0][1][2])
+			r.modelCBData.Lights[0][1][0], r.modelCBData.Lights[0][1][1], r.modelCBData.Lights[0][1][2],
+			r.modelCBData.BaseColor[0], r.modelCBData.BaseColor[1], r.modelCBData.BaseColor[2], r.modelCBData.BaseColor[3],
+			r.modelCBData.MultColor[0], r.modelCBData.MultColor[1], r.modelCBData.MultColor[2],
+			r.modelCBData.AddColor[0], r.modelCBData.AddColor[1], r.modelCBData.AddColor[2],
+			r.modelCBData.FrameParams[0], r.modelCBData.FrameParams[1], r.modelCBData.FrameParams[2],
+			r.modelCBData.TexTransform[0], r.modelCBData.TexTransform[5], r.modelCBData.TexTransform[15], srvOK)
 	}
 
 	// The sprite pipeline cache is stale now (different shaders/layout/CB/textures).
