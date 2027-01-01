@@ -606,7 +606,6 @@ fn build_controller(source: &str, pairs: Vec<(String, String)>) -> Result<Contro
     })
 }
 
-
 #[cfg(test)]
 mod merge_tests {
     use super::{CnsFile, StateType};
