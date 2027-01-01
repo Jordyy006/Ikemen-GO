@@ -1355,6 +1355,7 @@ impl Sim {
             ch.hitpause = 0;
             ch.pending_state = None;
             ch.state.ps.clear();
+            ch.common_state_ps.clear();
         }
     }
 
@@ -1564,7 +1565,19 @@ impl Sim {
         let Some(state) = state else {
             return Ok(());
         };
-        for ctrl in &state.controllers {
+        self.chars[i]
+            .common_state_ps
+            .entry(common_no)
+            .or_default()
+            .resize(state.controllers.len(), 0);
+        for (index, ctrl) in state.controllers.iter().enumerate() {
+            let counter = &mut self.chars[i].common_state_ps.get_mut(&common_no).unwrap()[index];
+            if *counter != i32::MAX {
+                *counter = counter.saturating_sub(1);
+            }
+            if *counter > 0 {
+                continue;
+            }
             let enemy = if i == 0 {
                 self.chars.get(1)
             } else {
@@ -1573,6 +1586,8 @@ impl Sim {
             if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
                 continue;
             }
+            *self.chars[i].common_state_ps.get_mut(&common_no).unwrap().get_mut(index).unwrap() =
+                if ctrl.persistent == 0 { i32::MAX } else { ctrl.persistent };
             let result = if ctrl.name.starts_with("target") {
                 run_target_controller(ctrl, &mut self.chars, i)
             } else {
