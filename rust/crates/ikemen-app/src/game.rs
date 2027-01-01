@@ -454,7 +454,7 @@ Clsn2: 1
         )
         .unwrap();
 
-        let game = Game::from_screenpack(&dir.join("system.def"), 0, 1, Some(0)).unwrap();
+        let mut game = Game::from_screenpack(&dir.join("system.def"), 0, 1, Some(0)).unwrap();
         assert_eq!(game.sim.chars.len(), 2);
         assert_eq!(game.stage.as_ref().unwrap().name, "Screenpack Test");
         assert_eq!(game.sim.chars[0].pos, [-95.0, 7.0]);
@@ -464,7 +464,11 @@ Clsn2: 1
 
         game.sim.chars[0].pos = [500.0, 500.0];
         game.sim.chars[1].pos = [-500.0, -500.0];
-        game.tick(Input { reset: true, ..Input::default() }).unwrap();
+        game.tick(Input {
+            reset: true,
+            ..Input::default()
+        })
+        .unwrap();
         assert_eq!(game.sim.chars[0].pos, [-95.0, 7.0]);
         assert_eq!(game.sim.chars[1].pos, [115.0, -4.0]);
         let _ = fs::remove_file(p1);
