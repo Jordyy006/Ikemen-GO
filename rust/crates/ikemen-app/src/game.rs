@@ -450,13 +450,23 @@ Clsn2: 1
         .unwrap();
         fs::write(
             dir.join("data/stages/test.def"),
-            "[Info]\nname = Screenpack Test\n",
+            "[Info]\nname = Screenpack Test\n[PlayerInfo]\np1startx = -95\np1starty = 7\np1facing = 1\np2startx = 115\np2starty = -4\np2facing = -1\n",
         )
         .unwrap();
 
         let game = Game::from_screenpack(&dir.join("system.def"), 0, 1, Some(0)).unwrap();
         assert_eq!(game.sim.chars.len(), 2);
         assert_eq!(game.stage.as_ref().unwrap().name, "Screenpack Test");
+        assert_eq!(game.sim.chars[0].pos, [-95.0, 7.0]);
+        assert_eq!(game.sim.chars[1].pos, [115.0, -4.0]);
+        assert_eq!(game.sim.chars[0].facing, 1.0);
+        assert_eq!(game.sim.chars[1].facing, -1.0);
+
+        game.sim.chars[0].pos = [500.0, 500.0];
+        game.sim.chars[1].pos = [-500.0, -500.0];
+        game.tick(Input { reset: true, ..Input::default() }).unwrap();
+        assert_eq!(game.sim.chars[0].pos, [-95.0, 7.0]);
+        assert_eq!(game.sim.chars[1].pos, [115.0, -4.0]);
         let _ = fs::remove_file(p1);
         let _ = fs::remove_file(p2);
         let _ = fs::remove_dir_all(&dir);
