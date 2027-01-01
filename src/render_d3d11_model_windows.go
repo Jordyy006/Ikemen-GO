@@ -21,6 +21,20 @@ import (
 	mgl "github.com/go-gl/mathgl/mgl32"
 )
 
+//go:noescape
+func d3dClearDepthStencilView(fn, ctx, dsv, flags, depthBits, stencil uintptr)
+
+// clearModelDepth clears the model depth buffer. ClearDepthStencilView takes
+// a FLOAT Depth argument, which syscall.SyscallN cannot pass (Windows x64
+// expects it in XMM3): the asm stub loads it correctly.
+func (r *Renderer_D3D11) clearModelDepth() {
+	if r.modelDSV == nil || r.ctx == nil {
+		return
+	}
+	d3dClearDepthStencilView(r.ctx.Vtbl.ClearDepthStencilView, uintptr(unsafe.Pointer(r.ctx)),
+		uintptr(r.modelDSV), 1 /*D3D11_CLEAR_DEPTH*/, 0x3F800000 /*1.0f*/, 0)
+}
+
 var d3dModelDebug = os.Getenv("IKEMEN_MODEL_DEBUG") == "1"
 var d3dModelDebugLevel = func() int {
 	if os.Getenv("IKEMEN_MODEL_DEBUG") != "" {
@@ -666,7 +680,7 @@ func (r *Renderer_D3D11) prepareModelPipeline(bufferIndex uint32, env *Environme
 	r.modelActiveBuf = bufferIndex
 	r.modelInPass = true
 	if r.modelDSV != nil && r.modelDepthW == r.rtW && r.modelDepthH == r.rtH {
-		syscall.SyscallN(r.ctx.Vtbl.ClearDepthStencilView, r.ctxPtr(), uintptr(r.modelDSV), 1 /*CLEAR_DEPTH*/, 1.0, 0)
+		r.clearModelDepth()
 	}
 	// The depth buffer is attached to the render target for the whole frame;
 	// make sure it matches the current internal resolution.
@@ -675,7 +689,7 @@ func (r *Renderer_D3D11) prepareModelPipeline(bufferIndex uint32, env *Environme
 		if r.modelDSV != nil {
 			var rtDSV uintptr = uintptr(r.modelDSV)
 			syscall.SyscallN(r.ctx.Vtbl.OMSetRenderTargets, r.ctxPtr(), 1, uintptr(unsafe.Pointer(&r.rtRTV)), rtDSV)
-			syscall.SyscallN(r.ctx.Vtbl.ClearDepthStencilView, r.ctxPtr(), uintptr(r.modelDSV), 1, 1.0, 0)
+			r.clearModelDepth()
 			r.invalidateBindings()
 		}
 	}
