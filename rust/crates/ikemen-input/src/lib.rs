@@ -70,8 +70,14 @@ pub struct PadState {
 /// Uppercase directions (`F`, `B`, `U`, `D`, `DF`, etc.) are distinct
 /// from lowercase buttons (`a` through `m`).
 pub fn token_held(tok: &str, pad: &PadState) -> bool {
-    if let Some(direction) = tok.strip_prefix(char::from(36)) {
-        return token_held(direction, pad);
+    if let Some(inner) = tok.strip_prefix('/') {
+        return token_held(inner, pad);
+    }
+    if let Some(inner) = tok.strip_prefix(char::from(36)) {
+        return token_held_relaxed(inner, pad);
+    }
+    if tok.contains('|') {
+        return tok.split('|').any(|part| token_held(part, pad));
     }
     if tok.contains('+') {
         return tok.split('+').all(|part| token_held(part, pad));
@@ -87,22 +93,48 @@ pub fn token_held(tok: &str, pad: &PadState) -> bool {
         "d" => pad.d,
         "w" => pad.w,
         "m" | "menu" => pad.m,
-        "F" => pad.forward,
-        "B" => pad.back,
-        "L" => pad.left,
-        "R" => pad.right,
-        "U" => pad.up,
-        "D" => pad.down,
-        "DF" => pad.down && pad.forward,
-        "DB" => pad.down && pad.back,
-        "UF" => pad.up && pad.forward,
-        "UB" => pad.up && pad.back,
-        "DL" => pad.down && pad.left,
-        "DR" => pad.down && pad.right,
-        "UL" => pad.up && pad.left,
-        "UR" => pad.up && pad.right,
+        "F" => pad.forward && !pad.back && !pad.up && !pad.down,
+        "B" => pad.back && !pad.forward && !pad.up && !pad.down,
+        "L" => pad.left && !pad.right && !pad.up && !pad.down,
+        "R" => pad.right && !pad.left && !pad.up && !pad.down,
+        "U" => pad.up && !pad.down && !pad.back && !pad.forward,
+        "D" => pad.down && !pad.up && !pad.back && !pad.forward,
+        "DF" => pad.down && pad.forward && !pad.up && !pad.back,
+        "DB" => pad.down && pad.back && !pad.up && !pad.forward,
+        "UF" => pad.up && pad.forward && !pad.down && !pad.back,
+        "UB" => pad.up && pad.back && !pad.down && !pad.forward,
+        "DL" => pad.down && pad.left && !pad.up && !pad.right,
+        "DR" => pad.down && pad.right && !pad.up && !pad.left,
+        "UL" => pad.up && pad.left && !pad.down && !pad.right,
+        "UR" => pad.up && pad.right && !pad.down && !pad.left,
         "N" => !pad.left && !pad.right && !pad.back && !pad.forward && !pad.up && !pad.down,
         _ => false,
+    }
+}
+
+fn token_held_relaxed(tok: &str, pad: &PadState) -> bool {
+    if tok.contains('|') {
+        return tok.split('|').any(|part| token_held_relaxed(part, pad));
+    }
+    if tok.contains('+') {
+        return tok.split('+').all(|part| token_held_relaxed(part, pad));
+    }
+    match tok {
+        "U" => pad.up,
+        "D" => pad.down,
+        "B" => pad.back,
+        "F" => pad.forward,
+        "L" => pad.left,
+        "R" => pad.right,
+        "UF" => pad.up && pad.forward,
+        "UB" => pad.up && pad.back,
+        "DF" => pad.down && pad.forward,
+        "DB" => pad.down && pad.back,
+        "UL" => pad.up && pad.left,
+        "UR" => pad.up && pad.right,
+        "DL" => pad.down && pad.left,
+        "DR" => pad.down && pad.right,
+        _ => token_held(tok, pad),
     }
 }
 
@@ -157,9 +189,28 @@ fn token_matches_at(tok: &str, frames: &[PadState], index: usize) -> bool {
         }
         return true;
     }
-    if let Some(inner) = token.strip_prefix('/') {
-        return token_held(inner, current)
-            && previous.is_some_and(|pad| token_held(inner, pad));
+    if let Some(hold) = token.strip_prefix('/') {
+        let digits = hold.chars().take_while(|ch| ch.is_ascii_digit()).count();
+        let (charge, inner) = hold.split_at(digits);
+        if inner.is_empty() || !token_held(inner, current) {
+            return false;
+        }
+        if let Ok(required) = charge.parse::<usize>() {
+            if required > 1 {
+                let mut held_frames = 0;
+                let mut cursor = index + 1;
+                while cursor > 0 {
+                    cursor -= 1;
+                    if token_held(inner, &frames[cursor]) {
+                        held_frames += 1;
+                    } else {
+                        break;
+                    }
+                }
+                return held_frames >= required;
+            }
+        }
+        return true;
     }
     token_held(token, current)
 }
