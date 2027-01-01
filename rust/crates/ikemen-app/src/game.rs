@@ -30,6 +30,8 @@ pub struct Game {
     sim: Sim,
     sffs: Vec<Option<Sff>>,
     stage: Option<Stage>,
+    spawn_positions: [[f32; 2]; 2],
+    spawn_facing: [f32; 2],
     commands: Vec<CommandDef>,
     command_buffer: CommandBuffer,
     pub canvas: Canvas,
@@ -88,6 +90,17 @@ impl Game {
     }
 
     fn from_loaded(p1: LoadedChar, p2: LoadedChar, stage: Option<Stage>) -> Result<Self, String> {
+        let (spawn_positions, spawn_facing) = stage
+            .as_ref()
+            .map(|stage| {
+                (
+                    stage.player_start.map(|position| {
+                        [position[0] as f32, position[1] as f32]
+                    }),
+                    stage.player_facing.map(|facing| facing as f32),
+                )
+            })
+            .unwrap_or(([[-70.0, 0.0], [70.0, 0.0]], [1.0, -1.0]));
         let mut sim = Sim::new(StateTable::default());
         let mut sffs = Vec::new();
         let mut commands = Vec::new();
@@ -96,10 +109,9 @@ impl Game {
                 commands = loaded.commands.clone();
             }
             let table = StateTable::from_cns(&loaded.cns).map_err(|e| format!("cns: {e:?}"))?;
-            let x = if i == 0 { -70.0 } else { 70.0 };
             let mut ch = CharState {
                 life: LIFE,
-                pos: [x, 0.0],
+                pos: spawn_positions[i],
                 ..CharState::default()
             };
             ch.constants
@@ -108,9 +120,7 @@ impl Game {
                 loaded.def.localcoord[0] as f32,
                 loaded.def.localcoord[1] as f32,
             ];
-            if i == 1 {
-                ch.facing = -1.0;
-            }
+            ch.facing = spawn_facing[i];
             sim.add_char_with(ch, table, loaded.anims);
             sffs.push(loaded.sff);
         }
@@ -118,6 +128,8 @@ impl Game {
             sim,
             sffs,
             stage,
+            spawn_positions,
+            spawn_facing,
             commands,
             command_buffer: CommandBuffer::new(60),
             canvas: Canvas::new(WIDTH, HEIGHT),
@@ -127,10 +139,13 @@ impl Game {
     pub fn tick(&mut self, input: Input) -> Result<(), String> {
         if input.reset {
             self.sim.start_round();
-            for (ch, x) in self.sim.chars.iter_mut().zip([-70.0, 70.0]) {
+            for (index, ch) in self.sim.chars.iter_mut().enumerate() {
+                let position = self.spawn_positions.get(index).copied().unwrap_or([0.0, 0.0]);
+                let facing = self.spawn_facing.get(index).copied().unwrap_or(1.0);
                 ch.life = LIFE;
-                ch.pos = [x, 0.0];
+                ch.pos = position;
                 ch.vel = [0.0, 0.0];
+                ch.facing = facing;
                 ch.ctrl = true;
             }
         }
