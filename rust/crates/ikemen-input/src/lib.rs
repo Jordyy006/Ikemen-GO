@@ -138,21 +138,24 @@ fn token_held_relaxed(tok: &str, pad: &PadState) -> bool {
     }
 }
 
-fn is_button_token(tok: &str) -> bool {
+/// Checks whether a command step was newly pressed on this frame.
+fn token_pressed_at(tok: &str, frames: &[PadState], index: usize) -> bool {
     let token = tok.strip_prefix('>').unwrap_or(tok);
-    let token = token
-        .strip_prefix('/')
-        .or_else(|| token.strip_prefix('~'))
-        .unwrap_or(token);
-    let digits = token.chars().take_while(|ch| ch.is_ascii_digit()).count();
-    let token = &token[digits..];
-    if token.contains('+') {
-        return token.split('+').all(is_button_token);
+    if token.contains('|') {
+        return token
+            .split('|')
+            .any(|part| token_pressed_at(part, frames, index));
     }
-    matches!(
-        token,
-        "a" | "b" | "c" | "x" | "y" | "z" | "s" | "d" | "w" | "m"
-    )
+    if token.contains('+') {
+        return token
+            .split('+')
+            .all(|part| token_pressed_at(part, frames, index));
+    }
+    let current = token_held(token, &frames[index]);
+    let previous = index
+        .checked_sub(1)
+        .is_some_and(|previous| token_held(token, &frames[previous]));
+    current && !previous
 }
 
 /// Evaluates one command token at a specific history frame. Charge tokens such
@@ -212,7 +215,7 @@ fn token_matches_at(tok: &str, frames: &[PadState], index: usize) -> bool {
         }
         return true;
     }
-    token_held(token, current)
+    token_pressed_at(token, frames, index)
 }
 
 /// Sliding window of the most recent pad frames, used to match [`CommandDef`]
@@ -279,15 +282,6 @@ impl CommandBuffer {
 
         for end in (first_end..len).rev() {
             if !token_matches_at(&def.tokens[last], &self.frames, end) {
-                continue;
-            }
-            let final_token = def.tokens[last].strip_prefix('>').unwrap_or(&def.tokens[last]);
-            if is_button_token(final_token)
-                && !final_token.starts_with('/')
-                && !final_token.starts_with('~')
-                && end > 0
-                && token_held(final_token, &self.frames[end - 1])
-            {
                 continue;
             }
             let min_index = end.saturating_add(1).saturating_sub(sequence);
