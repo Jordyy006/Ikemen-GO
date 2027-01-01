@@ -243,9 +243,7 @@ impl LoadedChar {
         let def = CharDef::parse(text);
         let data_dir = find_data_dir(dir);
         // Next to the `.def` first, then the shared `data/` directory.
-        let resolve = |name: &str| {
-            resolve_search_file(name, &[dir, Path::new(""), &data_dir], None)
-        };
+        let resolve = |name: &str| resolve_search_file(name, &[dir, Path::new(""), &data_dir], None);
 
         let mut constants: BTreeMap<String, f32> = BTreeMap::new();
         let const_path = data_dir.join("common.const");
@@ -565,11 +563,7 @@ impl ScreenpackDef {
             definition.push_str(".def");
         }
         let data_dir = find_data_dir(self.select_def.parent().unwrap_or_else(|| Path::new(".")));
-        let path = resolve_search_file(
-            &definition,
-            &[Path::new(""), &data_dir],
-            Some("stages/"),
-        );
+        let path = resolve_search_file(&definition, &[Path::new(""), &data_dir], Some("stages/"));
         Stage::load(&path)
     }
 }
@@ -656,16 +650,12 @@ impl Stage {
             .filter(|s| !s.is_empty());
 
         let data_dir = find_data_dir(dir);
-        let resolve_stage_file = |name: &str| {
-            resolve_search_file(name, &[dir, Path::new(""), &data_dir], None)
-        };
+        let resolve_stage_file =
+            |name: &str| resolve_search_file(name, &[dir, Path::new(""), &data_dir], None);
         let sff = match spr_name {
             Some(name) => Some(
-                Sff::open(
-                    &read_bytes(&resolve_stage_file(&name))?,
-                    SffKind::Stage,
-                )
-                .map_err(|e| ContentError::Sff(e.to_string()))?,
+                Sff::open(&read_bytes(&resolve_stage_file(&name))?, SffKind::Stage)
+                    .map_err(|e| ContentError::Sff(e.to_string()))?,
             ),
             None => None,
         };
