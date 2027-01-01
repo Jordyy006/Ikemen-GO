@@ -257,7 +257,11 @@ impl CnsFile {
                 incoming.def.params = IniSection::new();
             }
 
-            if let Some(existing) = self.states.iter_mut().find(|entry| entry.def.number == number) {
+            if let Some(existing) = self
+                .states
+                .iter_mut()
+                .find(|entry| entry.def.number == number)
+            {
                 if number < 0 {
                     existing.controllers.extend(incoming.controllers);
                 }
