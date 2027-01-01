@@ -49,6 +49,8 @@ pub struct CompiledController {
     /// Raw parameter strings (for controllers that take literal keywords).
     pub raw_params: HashMap<String, String>,
     pub persistent: i32,
+    /// Run this controller while the character is in hit pause.
+    pub ignore_hit_pause: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -334,6 +336,7 @@ impl StateTable {
                     params_csv,
                     raw_params: ctrl.params.entries.clone(),
                     persistent: ctrl.persistent,
+                    ignore_hit_pause: ctrl.ignore_hit_pause.unwrap_or(false),
                 });
             }
             let number = entry.def.number;
@@ -1385,9 +1388,10 @@ impl Sim {
             self.chars[i].num_helper = nh;
             self.chars[i].num_proj = np;
         }
-        for i in 0..self.chars.len() {
-            if self.chars[i].hitpause > 0 {
-                self.chars[i].hitpause -= 1; // frozen this tick
+        let hitpaused_this_tick: Vec<bool> = self.chars.iter().map(|ch| ch.hitpause > 0).collect();
+        for (i, hitpaused) in hitpaused_this_tick.iter().copied().enumerate() {
+            if hitpaused {
+                self.tick_hitpause_char(i)?;
             } else {
                 self.tick_char(i)?;
             }
@@ -1401,7 +1405,9 @@ impl Sim {
         }
         self.tick_helpers();
         for e in &mut self.entities {
-            if e.kind == EntityKind::Helper {
+            if e.kind == EntityKind::Helper
+                || hitpaused_this_tick.get(e.owner).copied().unwrap_or(false)
+            {
                 continue;
             }
             e.pos[0] += e.vel[0];
@@ -1449,6 +1455,11 @@ impl Sim {
         }
         self.apply_physics();
         self.push_and_clamp();
+        for (i, was_hitpaused) in hitpaused_this_tick.into_iter().enumerate() {
+            if was_hitpaused {
+                self.chars[i].hitpause = self.chars[i].hitpause.saturating_sub(1);
+            }
+        }
         self.resolve_hits();
         self.resolve_projectiles();
         self.update_camera();
@@ -1565,7 +1576,12 @@ impl Sim {
     /// Common state `-1` runs every tick before the current state
     /// (`Char.actionRun` in `char.go`). A `ChangeState` from it applies before
     /// the current state's controllers run.
-    fn run_common_state(&mut self, i: usize, common_no: i32) -> Result<(), EvalError> {
+    fn run_common_state(
+        &mut self,
+        i: usize,
+        common_no: i32,
+        during_hitpause: bool,
+    ) -> Result<(), EvalError> {
         let state = self.state_table_for(i).states.get(&common_no).cloned();
         let Some(state) = state else {
             return Ok(());
@@ -1576,6 +1592,9 @@ impl Sim {
             .or_default()
             .resize(state.controllers.len(), 0);
         for (index, ctrl) in state.controllers.iter().enumerate() {
+            if during_hitpause && !ctrl.ignore_hit_pause {
+                continue;
+            }
             let ready = {
                 let counters = self.chars[i].common_state_ps.get_mut(&common_no).unwrap();
                 let counter = &mut counters[index];
@@ -1616,12 +1635,112 @@ impl Sim {
         Ok(())
     }
 
+    /// During hit pause, only controllers explicitly marked IgnoreHitPause
+    /// execute. State/animation clocks and character physics remain frozen.
+    fn tick_hitpause_char(&mut self, i: usize) -> Result<(), EvalError> {
+        for common_no in [-4, -3, -2, -1] {
+            self.run_common_state(i, common_no, true)?;
+            if self.chars[i].pending_state.is_some() {
+                let previous_ps = self.chars[i].state.ps.clone();
+                self.chars[i].apply_pending_state();
+                self.chars[i].hitdef = None;
+                self.chars[i].hitstun = 0;
+                self.enter_state_during_hitpause(i, previous_ps)?;
+            }
+        }
+
+        let state_no = self.chars[i].state.no;
+        let state = self.state_table_for(i).states.get(&state_no).cloned();
+        if let Some(state) = state {
+            if self.chars[i].state.ps.len() < state.controllers.len() {
+                self.chars[i].state.ps.resize(state.controllers.len(), 0);
+            }
+            for (n, ctrl) in state.controllers.iter().enumerate() {
+                if !ctrl.ignore_hit_pause {
+                    continue;
+                }
+                let ready = {
+                    let ch = &mut self.chars[i];
+                    if ch.state.ps[n] != i32::MAX {
+                        ch.state.ps[n] = ch.state.ps[n].saturating_sub(1);
+                    }
+                    ch.state.ps[n] <= 0
+                };
+                if !ready {
+                    continue;
+                }
+                let enemy = if i == 0 {
+                    self.chars.get(1)
+                } else {
+                    self.chars.first()
+                };
+                if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+                    continue;
+                }
+                self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
+                    i32::MAX
+                } else {
+                    ctrl.persistent
+                };
+                let result = if ctrl.name.starts_with("target") {
+                    run_target_controller(ctrl, &mut self.chars, i)
+                } else {
+                    apply(ctrl, &mut self.chars[i])
+                };
+                if let Err(e) = result {
+                    self.warnings.insert(e.to_string());
+                }
+                if self.chars[i].pending_state.is_some() {
+                    break;
+                }
+            }
+        }
+        if self.chars[i].pending_state.is_some() {
+            let previous_ps = self.chars[i].state.ps.clone();
+            self.chars[i].apply_pending_state();
+            self.chars[i].hitdef = None;
+            self.chars[i].hitstun = 0;
+            self.enter_state_during_hitpause(i, previous_ps)?;
+        }
+        Ok(())
+    }
+
+    /// MUGEN carries current-state persistent counters across a ChangeState
+    /// performed during hit pause, then reconciles run-once and timed
+    /// controllers against the destination state's persistent settings.
+    fn enter_state_during_hitpause(
+        &mut self,
+        i: usize,
+        previous_ps: Vec<i32>,
+    ) -> Result<(), EvalError> {
+        self.enter_state(i)?;
+        let controllers = self
+            .state_table_for(i)
+            .states
+            .get(&self.chars[i].state.no)
+            .map(|state| state.controllers.clone())
+            .unwrap_or_default();
+        let counters = &mut self.chars[i].state.ps;
+        counters.resize(controllers.len(), 0);
+        for (index, ctrl) in controllers.iter().enumerate() {
+            let carried = previous_ps.get(index).copied().unwrap_or(0);
+            counters[index] = if ctrl.persistent == i32::MAX && carried > 1 {
+                i32::MAX
+            } else if ctrl.persistent != i32::MAX && carried == i32::MAX {
+                ctrl.persistent
+            } else {
+                carried
+            };
+        }
+        Ok(())
+    }
+
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
         // Go's actionRun executes the global/player minus states in order.
         // State -4 is global, -3/-2 are player-wide, and -1 is command input.
         let mut common_changed = false;
         for common_no in [-4, -3, -2, -1] {
-            self.run_common_state(i, common_no)?;
+            self.run_common_state(i, common_no, false)?;
             if self.chars[i].pending_state.is_some() {
                 common_changed = true;
                 self.chars[i].apply_pending_state();
@@ -1885,6 +2004,9 @@ impl Sim {
             }
         }
         for ch in &mut self.chars {
+            if ch.hitpause > 0 {
+                continue;
+            }
             if ch.screen_bound {
                 ch.pos[0] = ch.pos[0].clamp(left, right);
             }
@@ -1900,6 +2022,8 @@ impl Sim {
                     || (pa[1] - pb[1]).abs() >= PUSH_HEIGHT
                     || self.chars[a].life <= 0
                     || self.chars[b].life <= 0
+                    || self.chars[a].hitpause > 0
+                    || self.chars[b].hitpause > 0
                 {
                     continue;
                 }
@@ -1922,7 +2046,7 @@ impl Sim {
             }
             let e = self.entities[idx].clone();
             let owner = e.owner;
-            if owner >= self.chars.len() {
+            if owner >= self.chars.len() || self.chars[owner].hitpause > 0 {
                 continue;
             }
             let mut ch = CharState {
@@ -2305,12 +2429,41 @@ mod input_runtime_tests {
         let mut sim = sim_with_cns(
             "[Statedef -2]\n[State -2, count]\ntype = VarAdd\nv = 0\nvalue = 1\npersistent = 2\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n",
         );
-        sim.run_common_state(0, -2).unwrap();
+        sim.run_common_state(0, -2, false).unwrap();
         assert_eq!(sim.chars[0].vars[0], 1);
-        sim.run_common_state(0, -2).unwrap();
+        sim.run_common_state(0, -2, false).unwrap();
         assert_eq!(sim.chars[0].vars[0], 1);
-        sim.run_common_state(0, -2).unwrap();
+        sim.run_common_state(0, -2, false).unwrap();
         assert_eq!(sim.chars[0].vars[0], 2);
+    }
+
+    #[test]
+    fn ignore_hit_pause_controllers_run_without_advancing_state_time() {
+        let mut sim = sim_with_cns(
+            "[Statedef -2]\n[State -2, during hitpause]\ntype = VarAdd\nv = 2\nvalue = 1\nignorehitpause = 1\npersistent = 0\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n[State 0, during hitpause]\ntype = VarAdd\nv = 0\nvalue = 1\nignorehitpause = 1\npersistent = 0\ntrigger1 = 1\n[State 0, frozen controller]\ntype = VarAdd\nv = 1\nvalue = 1\ntrigger1 = 1\n",
+        );
+        sim.chars[0].hitpause = 2;
+        sim.chars[0].vel[0] = 3.0;
+        sim.tick().unwrap();
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].vars[0], 1);
+        assert_eq!(sim.chars[0].vars[1], 0);
+        assert_eq!(sim.chars[0].vars[2], 1);
+        assert_eq!(sim.chars[0].pos[0], 0.0);
+        assert_eq!(sim.chars[0].state.time, 0);
+        assert_eq!(sim.chars[0].anim_time, 0);
+    }
+
+    #[test]
+    fn hitpause_state_change_reconciles_persistent_counters() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\n[Statedef 200]\ntype = S\nphysics = S\n[State 200, once]\ntype = VarAdd\nv = 0\nvalue = 1\npersistent = 0\ntrigger1 = 1\n[State 200, timed]\ntype = VarAdd\nv = 1\nvalue = 1\npersistent = 2\ntrigger1 = 1\n",
+        );
+        sim.chars[0].state.ps = vec![4, i32::MAX];
+        sim.chars[0].pending_state = Some(200);
+        sim.tick_hitpause_char(0).unwrap();
+        assert_eq!(sim.chars[0].state.no, 200);
+        assert_eq!(sim.chars[0].state.ps, vec![i32::MAX, 2]);
     }
 
     #[test]
