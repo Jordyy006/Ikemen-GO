@@ -387,7 +387,7 @@ Clsn2: 1
         .unwrap();
         fs::write(
             dir.join("data/stages/test.def"),
-            "[StageInfo]\nname = Screenpack Test\n",
+            "[Info]\nname = Screenpack Test\n",
         )
         .unwrap();
 
