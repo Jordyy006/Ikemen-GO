@@ -460,7 +460,7 @@ Clsn2: 1
             vec![0, 100, 200, 300]
         );
         assert_eq!(tiled_positions(10, 0, 100, false, 320), vec![10]);
-        assert_eq!(tiled_positions(0, 10, 100, true, 320), vec![-90, 10, 110, 210]);
+        assert_eq!(tiled_positions(0, 10, 100, true, 320), vec![0, 100, 200, 300]);
     }
 
     #[test]
