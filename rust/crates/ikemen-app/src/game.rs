@@ -93,10 +93,14 @@ impl Game {
         let (spawn_positions, spawn_facing) = stage
             .as_ref()
             .map(|stage| {
+                let local_scale = WIDTH as f32 / stage.localcoord[0].max(1) as f32;
                 (
-                    stage
-                        .player_start
-                        .map(|position| [position[0] as f32, position[1] as f32]),
+                    stage.player_start.map(|position| {
+                        [
+                            position[0] as f32 * local_scale,
+                            position[1] as f32 * local_scale,
+                        ]
+                    }),
                     stage.player_facing.map(|facing| facing as f32),
                 )
             })
