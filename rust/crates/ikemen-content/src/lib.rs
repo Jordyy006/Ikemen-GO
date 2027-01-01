@@ -937,7 +937,7 @@ mod screenpack_tests {
         let stage_path = dir.join("wide.def");
         fs::write(
             &stage_path,
-            "[Info]\\nname = Wide Stage\\n[StageInfo]\\nlocalcoord = 640, 480\\n",
+            "[Info]\nname = Wide Stage\n[StageInfo]\nlocalcoord = 640, 480\n",
         )
         .unwrap();
 
