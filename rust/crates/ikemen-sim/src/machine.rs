@@ -2171,7 +2171,6 @@ impl Sim {
     }
 }
 
-
 /// Applies a `Target*` controller: triggers are already checked. Targets are
 /// stored as indices into `chars`; `id` filters by 1-based player number.
 fn run_target_controller(
@@ -2364,4 +2363,3 @@ mod input_runtime_tests {
         assert!(sim.chars[0].pos[0] > 0.0);
     }
 }
-
