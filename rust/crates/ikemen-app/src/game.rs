@@ -407,6 +407,13 @@ type = ChangeState
 value = 0
 ctrl = 1
 trigger1 = time = 20
+
+[Statedef 5000]
+type = S
+movetype = H
+physics = S
+anim = 5000
+ctrl = 0
 "#;
 
     const TEST_AIR: &str = "\
@@ -478,6 +485,8 @@ Clsn2: 1
         }
         assert_eq!(game.sim.chars[0].life, 700);
         assert_eq!(game.sim.chars[1].life, 620);
+        assert_eq!(game.sim.chars[1].state.no, 5000);
+        assert!(!game.sim.chars[1].ctrl);
         game.draw();
         let _ = fs::remove_dir_all(&dir);
     }
