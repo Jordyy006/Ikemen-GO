@@ -20,8 +20,20 @@ pub struct CommandDef {
 fn is_plain_direction(token: &str) -> bool {
     matches!(
         token,
-        "U" | "D" | "B" | "F" | "L" | "R" | "N" | "UF" | "UB" | "DF" | "DB" | "UL"
-            | "UR" | "DL" | "DR"
+        "U" | "D"
+            | "B"
+            | "F"
+            | "L"
+            | "R"
+            | "N"
+            | "UF"
+            | "UB"
+            | "DF"
+            | "DB"
+            | "UL"
+            | "UR"
+            | "DL"
+            | "DR"
     )
 }
 
