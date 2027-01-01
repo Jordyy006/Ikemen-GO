@@ -902,6 +902,13 @@ impl ZssCompiler {
                     persistent: p,
                     ignore_hit_pause,
                 } => {
+                    // A nested block inherits its parent's controller flags unless
+                    // it explicitly overrides them. The parser stores defaults
+                    // (persistent = 1, ignore_hit_pause = None) on each nested
+                    // statement, so passing those values through directly would
+                    // accidentally clear an outer prefix.
+                    let nested_persistent = if *p == 1 { persistent } else { *p };
+                    let nested_ignore_hit_pause = ihp.or(*ignore_hit_pause);
                     let mut prior_false = Expr::Int(1);
                     for (src, body) in branches {
                         let c = self.parse_expr(src, 0);
@@ -910,8 +917,8 @@ impl ZssCompiler {
                         self.lower_stmts(
                             body,
                             active,
-                            *p,
-                            *ignore_hit_pause,
+                            nested_persistent,
+                            nested_ignore_hit_pause,
                             out,
                             depth,
                             constants,
@@ -923,8 +930,8 @@ impl ZssCompiler {
                         self.lower_stmts(
                             else_body,
                             active,
-                            *p,
-                            *ignore_hit_pause,
+                            nested_persistent,
+                            nested_ignore_hit_pause,
                             out,
                             depth,
                             constants,
@@ -1184,4 +1191,38 @@ fn parse_call_expr(src: &str) -> Option<(String, Vec<String>)> {
 /// function definitions.
 pub fn compile(text: &str, constants: &BTreeMap<String, f32>) -> Result<CnsFile, ZssError> {
     ZssCompiler::new().compile_file(text, constants)
+}
+
+/// Regression tests for inherited ZSS block flags.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_if_inherits_persistent_and_ignore_hit_pause() {
+        let mut compiler = ZssCompiler::new();
+        let file = compiler
+            .compile_file(
+                "[StateDef 0]\nignoreHitPause persistent(5) if 1 {\n    if 1 {\n        null {}\n    }\n}\n",
+                &BTreeMap::new(),
+            )
+            .expect("nested ZSS should compile");
+
+        let controller = &file.states[0].controllers[0];
+        assert_eq!(controller.persistent, 5);
+        assert_eq!(controller.ignore_hit_pause, Some(true));
+    }
+
+    #[test]
+    fn nested_if_can_override_inherited_persistent() {
+        let mut compiler = ZssCompiler::new();
+        let file = compiler
+            .compile_file(
+                "[StateDef 0]\npersistent(5) if 1 {\n    persistent(2) if 1 {\n        null {}\n    }\n}\n",
+                &BTreeMap::new(),
+            )
+            .expect("nested ZSS should compile");
+
+        assert_eq!(file.states[0].controllers[0].persistent, 2);
+    }
 }
