@@ -59,10 +59,12 @@ pub fn parse_cmd(text: &str) -> Vec<CommandDef> {
                     .filter(|token| !token.is_empty())
                     .collect(),
             );
+            let time = atoi(section.get("time").unwrap_or("15"));
             Some(CommandDef {
                 name,
                 tokens,
-                time: atoi(section.get("time").unwrap_or("15")),
+                time,
+                step_time: atoi(section.get("step.time").unwrap_or(&time.to_string())),
                 buffer_time: atoi(section.get("buffer.time").unwrap_or("1")),
             })
         })
@@ -390,6 +392,7 @@ time = 15
         assert_eq!(cmds[1].name, "QCF");
         assert_eq!(cmds[1].tokens, vec!["D", "DF", "F", "a"]);
         assert_eq!(cmds[1].time, 15);
+        assert_eq!(cmds[1].step_time, 15);
         assert_eq!(cmds[1].buffer_time, 1);
     }
 
@@ -544,6 +547,7 @@ time = 15
             name: "a-or-b".into(),
             tokens: vec!["a|b".into()],
             time: 5,
+            step_time: 0,
             buffer_time: 1,
         };
         let mut buf = CommandBuffer::new(10);
@@ -589,6 +593,7 @@ time = 15
             name: "buffered-a".into(),
             tokens: vec!["a".into()],
             time: 5,
+            step_time: 0,
             buffer_time: 2,
         };
         let mut buf = CommandBuffer::new(10);
@@ -607,6 +612,7 @@ time = 15
             name: "charged-a".into(),
             tokens: vec!["~3a".into()],
             time: 10,
+            step_time: 0,
             buffer_time: 1,
         };
         let mut enough = CommandBuffer::new(20);
@@ -636,6 +642,7 @@ time = 15
             name: "strict-qcf".into(),
             tokens: vec!["D".into(), ">DF".into(), "F".into(), "a".into()],
             time: 10,
+            step_time: 0,
             buffer_time: 1,
         };
         let mut exact = CommandBuffer::new(20);
@@ -688,6 +695,7 @@ time = 15
             name: "release-motion".into(),
             tokens: vec!["~D".into(), "DF".into(), "F".into(), "a".into()],
             time: 10,
+            step_time: 0,
             buffer_time: 1,
         };
         let mut buf = CommandBuffer::new(20);
