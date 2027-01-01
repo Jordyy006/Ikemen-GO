@@ -963,9 +963,34 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             ));
             Ok(ExecResult::Executed)
         }
+        "dizzyset" | "guardbreakset" => {
+            // Reduced: `value` drives the corresponding gauge.
+            let v = raw_i32(ctrl, "value").unwrap_or(1);
+            if ctrl.name == "dizzyset" {
+                ch.dizzy_points = v;
+            } else {
+                ch.guard_points = v;
+            }
+            ch.ext.values.insert(ctrl.name.clone(), v);
+            Ok(ExecResult::Executed)
+        }
+        "matchrestart" => {
+            ch.ext.match_restart = true;
+            Ok(ExecResult::Executed)
+        }
         other if SUPPORTED_CONTROLLERS.contains(&other) => {
-            // Recognised controller whose subsystem is not simulated yet.
-            ch.ext.custom.push(other.to_string());
+            // Recognised controller without a simulated subsystem yet: keep
+            // its main value and raw parameter as state for later systems.
+            let value = raw_i32(ctrl, "value")
+                .or_else(|| raw_i32(ctrl, "time"))
+                .unwrap_or(0);
+            ch.ext.values.insert(other.to_string(), value);
+            if let Some(raw) = first_raw(ctrl, &["value", "text", "name", "command", "spriteno"]) {
+                ch.ext.records.insert(other.to_string(), raw.clone());
+            }
+            if !ch.ext.custom.iter().any(|c| c == other) {
+                ch.ext.custom.push(other.to_string());
+            }
             Ok(ExecResult::Executed)
         }
         _ => Ok(ExecResult::Unsupported),
@@ -1223,6 +1248,14 @@ impl Sim {
             if add != 0 {
                 self.round_time = (self.round_time + add).max(0);
             }
+        }
+        // `MatchRestart`: reset the round state on request.
+        if self.chars.iter_mut().any(|c| {
+            let requested = c.ext.match_restart;
+            c.ext.match_restart = false;
+            requested
+        }) {
+            self.start_round();
         }
         self.apply_physics();
         self.push_and_clamp();

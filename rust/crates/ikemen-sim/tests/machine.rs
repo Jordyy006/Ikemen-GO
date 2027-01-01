@@ -1061,6 +1061,38 @@ trigger1 = 1
 }
 
 #[test]
+fn auxiliary_controllers_keep_their_state() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, a]
+type = DizzySet
+value = 50
+trigger1 = 1
+[State 1, b]
+type = AfterImage
+value = 20
+trigger1 = 1
+[State 1, c]
+type = PlaySnd
+value = 3, 7
+trigger1 = 1
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[idx].dizzy_points, 50);
+    assert_eq!(
+        sim.chars[idx].ext.values.get("afterimage").copied(),
+        Some(20)
+    );
+    assert_eq!(sim.chars[idx].ext.sound, Some((3, 7)));
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]

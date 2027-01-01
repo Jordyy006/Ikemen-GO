@@ -114,6 +114,12 @@ pub struct CharExt {
     pub bind_to: Option<i32>,
     /// Names recorded for controllers with no simulated subsystem yet.
     pub custom: Vec<String>,
+    /// Main numeric value of auxiliary controllers keyed by controller name.
+    pub values: std::collections::BTreeMap<String, i32>,
+    /// Main raw parameter text of auxiliary controllers keyed by controller name.
+    pub records: std::collections::BTreeMap<String, String>,
+    /// `MatchRestart` requested.
+    pub match_restart: bool,
 }
 
 /// Default number of integer/fvar variables per character.
