@@ -21,7 +21,13 @@ import (
 	mgl "github.com/go-gl/mathgl/mgl32"
 )
 
-var d3dModelDebug = os.Getenv("IKEMEN_MODEL_DEBUG") != ""
+var d3dModelDebug = os.Getenv("IKEMEN_MODEL_DEBUG") == "1"
+var d3dModelDebugLevel = func() int {
+	if os.Getenv("IKEMEN_MODEL_DEBUG") != "" {
+		return 2
+	}
+	return 0
+}()
 
 const d3d11ModelHLSL = `
 cbuffer ModelCB : register(b0) {
@@ -1174,11 +1180,17 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 	syscall.SyscallN(r.ctx.Vtbl.PSSetConstantBuffers, ctx, 0, 1, uintptr(unsafe.Pointer(&r.modelCB)))
 
 	// Rasterizer / depth / blend.
-	if r.modelRaster != nil {
-		syscall.SyscallN(r.ctx.Vtbl.RSSetState, ctx, uintptr(r.modelRaster))
+	raster := r.modelRaster
+	dss := r.modelDSS
+	if d3dModelDebugLevel >= 2 {
+		raster = r.rastCullNone
+		dss = r.dssOff
 	}
-	if r.modelDSS != nil {
-		syscall.SyscallN(r.ctx.Vtbl.OMSetDepthStencilState, ctx, uintptr(r.modelDSS), 0)
+	if raster != nil {
+		syscall.SyscallN(r.ctx.Vtbl.RSSetState, ctx, uintptr(raster))
+	}
+	if dss != nil {
+		syscall.SyscallN(r.ctx.Vtbl.OMSetDepthStencilState, ctx, uintptr(dss), 0)
 	}
 	if bs := r.blendStateFor(r.curBlendKey); bs != nil {
 		syscall.SyscallN(r.ctx.Vtbl.OMSetBlendState, ctx, uintptr(bs), 0, 0xFFFFFFFF)
