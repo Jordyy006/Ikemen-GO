@@ -58,12 +58,26 @@ impl Game {
         stage_index: Option<usize>,
     ) -> Result<Self, String> {
         let screenpack = ScreenpackDef::load(system_def).map_err(|e| e.to_string())?;
-        let p1_path = screenpack
-            .character_path(p1_index)
-            .ok_or_else(|| format!("player 1 character index {p1_index} is out of range"))?;
-        let p2_path = screenpack
-            .character_path(p2_index)
-            .ok_or_else(|| format!("player 2 character index {p2_index} is out of range"))?;
+        let resolve_character = |index: usize, player: &str| {
+            let entry = screenpack
+                .characters
+                .get(index)
+                .ok_or_else(|| format!("{player} character index {index} is out of range"))?;
+            screenpack.character_path(index).ok_or_else(|| {
+                let name = entry.definition.trim();
+                let lower = name.to_ascii_lowercase();
+                let reason = if lower.ends_with(".zip") {
+                    "ZIP character packages are not supported yet"
+                } else if matches!(lower.as_str(), "randomselect" | "dummyslot" | "skipslot") {
+                    "this is a screenpack slot, not a directly loadable character"
+                } else {
+                    "the character definition path could not be resolved"
+                };
+                format!("{player} slot {index} ({name}) cannot be loaded: {reason}")
+            })
+        };
+        let p1_path = resolve_character(p1_index, "player 1")?;
+        let p2_path = resolve_character(p2_index, "player 2")?;
         let p1 = LoadedChar::load(&p1_path).map_err(|e| e.to_string())?;
         let p2 = LoadedChar::load(&p2_path).map_err(|e| e.to_string())?;
         let stage = stage_index
