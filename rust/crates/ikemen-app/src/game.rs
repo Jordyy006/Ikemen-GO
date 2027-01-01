@@ -72,11 +72,7 @@ impl Game {
         Self::from_loaded(p1, p2, stage)
     }
 
-    fn from_loaded(
-        p1: LoadedChar,
-        p2: LoadedChar,
-        stage: Option<Stage>,
-    ) -> Result<Self, String> {
+    fn from_loaded(p1: LoadedChar, p2: LoadedChar, stage: Option<Stage>) -> Result<Self, String> {
         let mut sim = Sim::new(StateTable::default());
         let mut sffs = Vec::new();
         let mut commands = Vec::new();
