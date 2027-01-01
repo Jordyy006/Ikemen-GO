@@ -2180,7 +2180,7 @@ mod input_runtime_tests {
     #[test]
     fn round_reset_reapplies_state_zero_properties() {
         let mut sim = sim_with_cns(
-            "[Statedef 0]\\ntype = S\\nphysics = S\\nanim = 5\\nctrl = 0\\n[Statedef 200]\\ntype = S\\nphysics = N\\nanim = 200\\nctrl = 1\\n",
+            "[Statedef 0]\ntype = S\nphysics = S\nanim = 5\nctrl = 0\n[Statedef 200]\ntype = S\nphysics = N\nanim = 200\nctrl = 1\n",
         );
         sim.chars[0].state.no = 200;
         sim.chars[0].ctrl = true;
