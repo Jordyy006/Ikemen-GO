@@ -16,32 +16,36 @@ package main
 import (
 	"os"
 	"syscall"
+	"time"
 	"unsafe"
 
 	mgl "github.com/go-gl/mathgl/mgl32"
-)
 
-//go:noescape
-func d3dClearDepthStencilView(fn, ctx, dsv, flags, depthBits, stencil uintptr)
+	"github.com/ikemen-engine/Ikemen-GO/src/internal/d3d11abi"
+)
 
 // clearModelDepth clears the model depth buffer. ClearDepthStencilView takes
 // a FLOAT Depth argument, which syscall.SyscallN cannot pass (Windows x64
-// expects it in XMM3): the asm stub loads it correctly.
+// expects it in XMM3): the d3d11abi asm stub performs the call.
 func (r *Renderer_D3D11) clearModelDepth() {
 	if r.modelDSV == nil || r.ctx == nil {
 		return
 	}
-	d3dClearDepthStencilView(r.ctx.Vtbl.ClearDepthStencilView, uintptr(unsafe.Pointer(r.ctx)),
+	d3d11abi.ClearDepthStencilView(r.ctx.Vtbl.ClearDepthStencilView, uintptr(unsafe.Pointer(r.ctx)),
 		uintptr(r.modelDSV), 1 /*D3D11_CLEAR_DEPTH*/, 0x3F800000 /*1.0f*/, 0)
 }
 
-var d3dModelDebug = os.Getenv("IKEMEN_MODEL_DEBUG") == "1"
-var d3dModelDebugLevel = func() int {
-	if os.Getenv("IKEMEN_MODEL_DEBUG") != "" {
-		return 2
-	}
-	return 0
-}()
+// Independent diagnostic switches (all off by default):
+//
+//	IKEMEN_MODEL_DEBUG=1          verbose model draw logs only
+//	IKEMEN_MODEL_DEBUG_COVERAGE=1 solid magenta pixel shader (coverage test)
+//	IKEMEN_MODEL_DEBUG_NO_DEPTH=1 disable the depth test
+//	IKEMEN_MODEL_DEBUG_NO_CULL=1  disable back-face culling
+var (
+	d3dModelDebugCoverage = os.Getenv("IKEMEN_MODEL_DEBUG_COVERAGE") != ""
+	d3dModelDebugNoDepth  = os.Getenv("IKEMEN_MODEL_DEBUG_NO_DEPTH") != ""
+	d3dModelDebugNoCull   = os.Getenv("IKEMEN_MODEL_DEBUG_NO_CULL") != ""
+)
 
 const d3d11ModelHLSL = `
 cbuffer ModelCB : register(b0) {
@@ -258,7 +262,7 @@ float3 getLighIntensity(int i, float3 pointToLight) {
 	return rangeAttenuation * spotAttenuation * lcol.w * lcol.rgb;
 }
 
-float F_Schlick(float3 f0, float3 f90, float VdotH) {
+float3 F_Schlick(float3 f0, float3 f90, float VdotH) {
 	return f0 + (f90 - f0) * pow(clamp(1.0 - VdotH, 0.0, 1.0), 5.0);
 }
 
@@ -1216,13 +1220,18 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 	if !r.modelReady || count <= 0 || r.modelActiveBuf >= 2 {
 		return
 	}
+	t0 := time.Now()
+	defer func() {
+		r.modelDrawNanos += time.Since(t0).Nanoseconds()
+		r.modelDrawCalls++
+	}()
 	ib := r.modelIB[r.modelActiveBuf]
 	vb := r.modelCurrentVB
 	if ib == nil || vb == nil {
 		return
 	}
 	ctx := r.ctxPtr()
-	if d3dModelDebug {
+	if d3dModelDebugCoverage {
 		r.modelCBData.EnvParams[3] = 1
 	}
 	r.uploadModelCB()
@@ -1237,8 +1246,10 @@ func (r *Renderer_D3D11) drawModelElements(mode PrimitiveMode, count, offset int
 	// Rasterizer / depth / blend.
 	raster := r.modelRaster
 	dss := r.modelDSS
-	if d3dModelDebugLevel >= 2 {
+	if d3dModelDebugNoCull {
 		raster = r.rastCullNone
+	}
+	if d3dModelDebugNoDepth {
 		dss = r.dssOff
 	}
 	if raster != nil {

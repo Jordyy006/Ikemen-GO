@@ -745,6 +745,8 @@ type Renderer_D3D11 struct {
 	modelFirstPos   [3]float32
 	modelPackCache  map[d3dModelPackKey]unsafe.Pointer
 	modelCurrentVB  unsafe.Pointer
+	modelDrawNanos  int64
+	modelDrawCalls  int
 }
 
 func newD3D11Renderers() (Renderer, FontRenderer) {
@@ -1275,6 +1277,7 @@ func (r *Renderer_D3D11) ensureBlit() {
 // snapshots the back buffer for screenshots, then presents.
 func (r *Renderer_D3D11) presentFrame() {
 	defer r.invalidateBindings()
+	pfStart := time.Now()
 	if !r.warnedPost && len(sys.cfg.Video.ExternalShaders) > 0 {
 		r.warnedPost = true
 		LogMessage("[D3D11] external GLSL post-processing shaders are not supported in v1")
@@ -1338,10 +1341,19 @@ func (r *Renderer_D3D11) presentFrame() {
 	if sync > 4 {
 		sync = 4
 	}
+	p0 := time.Now()
 	hr, _, _ := syscall.SyscallN(r.swap.Vtbl.Present, uintptr(unsafe.Pointer(r.swap)), uintptr(uint32(sync)), 0)
+	presentDur := time.Since(p0)
 	if !hrOK(hr) {
 		LogMessage("[D3D11] Present failed (hr=0x%08x)", uint32(hr))
 	}
+	if sys.frameLogEnabled {
+		LogMessage("[d3d11] present=%dms frame=%dms modelDraw=%dms calls=%d",
+			presentDur.Milliseconds(), time.Since(pfStart).Milliseconds(),
+			r.modelDrawNanos/1e6, r.modelDrawCalls)
+	}
+	r.modelDrawNanos = 0
+	r.modelDrawCalls = 0
 }
 
 // presentOnly presents without a scene (device/resources missing).

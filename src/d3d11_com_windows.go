@@ -616,6 +616,7 @@ func d3d11CreateDevice() (dev *d3dDevice, ctx *d3dContext, featureLevel uint32, 
 	)
 	if uint32(r) != 0 {
 		// Fall back to the WARP software rasterizer.
+		LogMessage("[D3D11] Driver: WARP (hardware device creation failed, hr=0x%08x)", uint32(r))
 		r, _, _ = syscall.SyscallN(procD3D11CreateDevice,
 			0, uintptr(d3dDriverTypeWARP), 0, 0,
 			uintptr(unsafe.Pointer(&levels[0])),
@@ -628,7 +629,9 @@ func d3d11CreateDevice() (dev *d3dDevice, ctx *d3dContext, featureLevel uint32, 
 		if uint32(r) != 0 {
 			return nil, nil, 0, fmt.Errorf("d3d11: D3D11CreateDevice failed (hr=0x%08x)", uint32(r))
 		}
+		return dev, ctx, gotLevel, nil
 	}
+	LogMessage("[D3D11] Driver: HARDWARE (feature level 0x%x)", gotLevel)
 	return dev, ctx, gotLevel, nil
 }
 
