@@ -786,7 +786,11 @@ mod screenpack_tests {
         .unwrap();
         fs::write(dir.join("custom/fight.def"), "[Files]\n").unwrap();
         fs::create_dir_all(dir.join("custom/stages")).unwrap();
-        fs::write(dir.join("custom/stages/castle.def"), "[StageInfo]\nname = Castle\nauthor = Test\n").unwrap();
+        fs::write(
+            dir.join("custom/stages/castle.def"),
+            "[StageInfo]\nname = Castle\nauthor = Test\n",
+        )
+        .unwrap();
 
         let screenpack = ScreenpackDef::load(&dir.join("system.def")).unwrap();
         assert_eq!(screenpack.select_def, dir.join("custom/select.def"));
