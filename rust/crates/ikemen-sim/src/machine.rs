@@ -2441,7 +2441,7 @@ mod input_runtime_tests {
     #[test]
     fn ignore_hit_pause_controllers_run_without_advancing_state_time() {
         let mut sim = sim_with_cns(
-            "[Statedef -2]\n[State -2, during hitpause]\ntype = VarAdd\nv = 2\nvalue = 1\nignorehitpause = 1\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n[State 0, during hitpause]\ntype = VarAdd\nv = 0\nvalue = 1\nignorehitpause = 1\ntrigger1 = 1\n[State 0, frozen controller]\ntype = VarAdd\nv = 1\nvalue = 1\ntrigger1 = 1\n",
+            "[Statedef -2]\n[State -2, during hitpause]\ntype = VarAdd\nv = 2\nvalue = 1\nignorehitpause = 1\npersistent = 0\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n[State 0, during hitpause]\ntype = VarAdd\nv = 0\nvalue = 1\nignorehitpause = 1\npersistent = 0\ntrigger1 = 1\n[State 0, frozen controller]\ntype = VarAdd\nv = 1\nvalue = 1\ntrigger1 = 1\n",
         );
         sim.chars[0].hitpause = 2;
         sim.chars[0].vel[0] = 3.0;
@@ -2458,7 +2458,7 @@ mod input_runtime_tests {
     #[test]
     fn hitpause_state_change_reconciles_persistent_counters() {
         let mut sim = sim_with_cns(
-            "[Statedef 0]\ntype = S\nphysics = S\n[Statedef 200]\ntype = S\nphysics = S\n[State 200, once]\ntype = VarAdd\nv = 0\nvalue = 1\ntrigger1 = 1\n[State 200, timed]\ntype = VarAdd\nv = 1\nvalue = 1\npersistent = 2\ntrigger1 = 1\n",
+            "[Statedef 0]\ntype = S\nphysics = S\n[Statedef 200]\ntype = S\nphysics = S\n[State 200, once]\ntype = VarAdd\nv = 0\nvalue = 1\npersistent = 0\ntrigger1 = 1\n[State 200, timed]\ntype = VarAdd\nv = 1\nvalue = 1\npersistent = 2\ntrigger1 = 1\n",
         );
         sim.chars[0].state.ps = vec![4, i32::MAX];
         sim.chars[0].pending_state = Some(200);
