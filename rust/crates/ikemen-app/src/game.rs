@@ -20,9 +20,8 @@ const LIFE: i32 = 1000;
 
 #[derive(Default, Clone, Copy)]
 pub struct Input {
-    pub left: bool,
-    pub right: bool,
-    pub attack: bool,
+    /// Physical keyboard/controller state for P1 and P2.
+    pub players: [PadState; 2],
     pub reset: bool,
 }
 
@@ -32,8 +31,8 @@ pub struct Game {
     stage: Option<Stage>,
     spawn_positions: [[f32; 2]; 2],
     spawn_facing: [f32; 2],
-    commands: Vec<CommandDef>,
-    command_buffer: CommandBuffer,
+    commands: [Vec<CommandDef>; 2],
+    command_buffers: [CommandBuffer; 2],
     pub canvas: Canvas,
 }
 
@@ -107,11 +106,9 @@ impl Game {
             .unwrap_or(([[-70.0, 0.0], [70.0, 0.0]], [1.0, -1.0]));
         let mut sim = Sim::new(StateTable::default());
         let mut sffs = Vec::new();
-        let mut commands = Vec::new();
+        let mut commands: [Vec<CommandDef>; 2] = [Vec::new(), Vec::new()];
         for (i, loaded) in [p1, p2].into_iter().enumerate() {
-            if i == 0 {
-                commands = loaded.commands.clone();
-            }
+            commands[i] = loaded.commands.clone();
             let table = StateTable::from_cns(&loaded.cns).map_err(|e| format!("cns: {e:?}"))?;
             let mut ch = CharState {
                 life: LIFE,
@@ -135,7 +132,7 @@ impl Game {
             spawn_positions,
             spawn_facing,
             commands,
-            command_buffer: CommandBuffer::new(60),
+            command_buffers: std::array::from_fn(|_| CommandBuffer::new(60)),
             canvas: Canvas::new(WIDTH, HEIGHT),
         })
     }
@@ -157,44 +154,42 @@ impl Game {
                 ch.ctrl = true;
             }
         }
-        // Feed the command buffer with this frame's pad and expose the
-        // matching command names to the triggers (`command = "..."`).
-        let pad = PadState {
-            left: input.left,
-            right: input.right,
-            up: false,
-            down: false,
-            a: input.attack,
-            b: false,
-            c: false,
-        };
-        self.command_buffer.push(pad);
-        let hits: Vec<String> = self
-            .commands
-            .iter()
-            .filter(|c| self.command_buffer.matches(c))
-            .map(|c| c.name.clone())
-            .collect();
-        if let Some(p1) = self.sim.chars.first_mut() {
-            p1.commands = hits;
-        }
-        if let Some(p1) = self.sim.chars.first_mut() {
-            // Holding back guards (simplified guard, no command buffer lock).
-            p1.guarding = if p1.facing > 0.0 {
-                input.left
-            } else {
-                input.right
+        // Each fighter owns an independent command list and input history.
+        // Convert physical left/right into the fighter's forward/back frame
+        // before evaluating M.U.G.E.N command tokens.
+        for index in 0..self.sim.chars.len().min(2) {
+            let physical = input.players[index];
+            let facing = self.sim.chars[index].facing;
+            let pad = PadState {
+                left: if facing >= 0.0 { physical.left } else { physical.right },
+                right: if facing >= 0.0 { physical.right } else { physical.left },
+                up: physical.up,
+                down: physical.down,
+                ..physical
             };
-            // Temporary direct control until the command system is wired.
-            if p1.ctrl && p1.state.no == 0 && p1.hitstun == 0 && !self.sim.round_over {
-                let walk = i8::from(input.right) - i8::from(input.left);
-                p1.vel[0] = 2.0 * f32::from(walk) * p1.facing;
-                if input.attack {
-                    p1.vel[0] = 0.0;
-                    p1.ctrl = false;
-                    p1.pending_state = Some(200);
-                }
+            self.command_buffers[index].push(pad);
+            let mut hits: Vec<String> = self.commands[index]
+                .iter()
+                .filter(|command| self.command_buffers[index].matches(command))
+                .map(|command| command.name.clone())
+                .collect();
+            if pad.right {
+                hits.push("holdfwd".into());
             }
+            if pad.left {
+                hits.push("holdback".into());
+            }
+            if pad.up {
+                hits.push("holdup".into());
+            }
+            if pad.down {
+                hits.push("holddown".into());
+            }
+            hits.sort();
+            hits.dedup();
+            let ch = &mut self.sim.chars[index];
+            ch.commands = hits;
+            ch.guarding = pad.left;
         }
         let known = self.sim.warnings.len();
         self.sim.tick().map_err(|e| format!("sim: {e:?}"))?;
@@ -407,15 +402,15 @@ Clsn2: 1
         let mut game = Game::new(&[p1, p2]).unwrap();
         assert_eq!(game.sim.chars.len(), 2);
 
-        let walk = Input {
-            right: true,
-            ..Input::default()
-        };
-        for _ in 0..80 {
-            game.tick(walk).unwrap();
-        }
+        game.sim.chars[0].pos = [-20.0, 0.0];
+        game.sim.chars[1].pos = [20.0, 0.0];
+        game.sim.chars[0].facing = 1.0;
+        game.sim.chars[1].facing = -1.0;
         let attack = Input {
-            attack: true,
+            players: [
+                PadState { a: true, ..PadState::default() },
+                PadState::default(),
+            ],
             ..Input::default()
         };
         game.tick(attack).unwrap();
