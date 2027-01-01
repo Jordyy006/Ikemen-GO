@@ -49,6 +49,8 @@ pub struct CompiledController {
     /// Raw parameter strings (for controllers that take literal keywords).
     pub raw_params: HashMap<String, String>,
     pub persistent: i32,
+    /// Run this controller while the character is in hit pause.
+    pub ignore_hit_pause: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -334,6 +336,7 @@ impl StateTable {
                     params_csv,
                     raw_params: ctrl.params.entries.clone(),
                     persistent: ctrl.persistent,
+                    ignore_hit_pause: ctrl.ignore_hit_pause.unwrap_or(false),
                 });
             }
             let number = entry.def.number;
@@ -1387,7 +1390,8 @@ impl Sim {
         }
         for i in 0..self.chars.len() {
             if self.chars[i].hitpause > 0 {
-                self.chars[i].hitpause -= 1; // frozen this tick
+                self.tick_hitpause_char(i)?;
+                self.chars[i].hitpause -= 1;
             } else {
                 self.tick_char(i)?;
             }
@@ -1565,7 +1569,7 @@ impl Sim {
     /// Common state `-1` runs every tick before the current state
     /// (`Char.actionRun` in `char.go`). A `ChangeState` from it applies before
     /// the current state's controllers run.
-    fn run_common_state(&mut self, i: usize, common_no: i32) -> Result<(), EvalError> {
+    fn run_common_state(&mut self, i: usize, common_no: i32, during_hitpause: bool) -> Result<(), EvalError> {
         let state = self.state_table_for(i).states.get(&common_no).cloned();
         let Some(state) = state else {
             return Ok(());
@@ -1576,6 +1580,9 @@ impl Sim {
             .or_default()
             .resize(state.controllers.len(), 0);
         for (index, ctrl) in state.controllers.iter().enumerate() {
+            if during_hitpause && !ctrl.ignore_hit_pause {
+                continue;
+            }
             let ready = {
                 let counters = self.chars[i].common_state_ps.get_mut(&common_no).unwrap();
                 let counter = &mut counters[index];
@@ -1616,12 +1623,74 @@ impl Sim {
         Ok(())
     }
 
+    /// During hit pause, only controllers explicitly marked IgnoreHitPause
+    /// execute. State/animation clocks and character physics remain frozen.
+    fn tick_hitpause_char(&mut self, i: usize) -> Result<(), EvalError> {
+        for common_no in [-4, -3, -2, -1] {
+            self.run_common_state(i, common_no, true)?;
+            if self.chars[i].pending_state.is_some() {
+                self.chars[i].apply_pending_state();
+                self.chars[i].hitdef = None;
+                self.chars[i].hitstun = 0;
+                self.chars[i].state.ps.clear();
+                self.enter_state(i)?;
+            }
+        }
+
+        let state_no = self.chars[i].state.no;
+        let state = self.state_table_for(i).states.get(&state_no).cloned();
+        if let Some(state) = state {
+            if self.chars[i].state.ps.len() < state.controllers.len() {
+                self.chars[i].state.ps.resize(state.controllers.len(), 0);
+            }
+            for (n, ctrl) in state.controllers.iter().enumerate() {
+                if !ctrl.ignore_hit_pause {
+                    continue;
+                }
+                let ready = {
+                    let ch = &mut self.chars[i];
+                    if ch.state.ps[n] != i32::MAX {
+                        ch.state.ps[n] = ch.state.ps[n].saturating_sub(1);
+                    }
+                    ch.state.ps[n] <= 0
+                };
+                if !ready {
+                    continue;
+                }
+                let enemy = if i == 0 { self.chars.get(1) } else { self.chars.first() };
+                if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+                    continue;
+                }
+                self.chars[i].state.ps[n] = if ctrl.persistent == 0 { i32::MAX } else { ctrl.persistent };
+                let result = if ctrl.name.starts_with("target") {
+                    run_target_controller(ctrl, &mut self.chars, i)
+                } else {
+                    apply(ctrl, &mut self.chars[i])
+                };
+                if let Err(e) = result {
+                    self.warnings.insert(e.to_string());
+                }
+                if self.chars[i].pending_state.is_some() {
+                    break;
+                }
+            }
+        }
+        if self.chars[i].pending_state.is_some() {
+            self.chars[i].apply_pending_state();
+            self.chars[i].hitdef = None;
+            self.chars[i].hitstun = 0;
+            self.chars[i].state.ps.clear();
+            self.enter_state(i)?;
+        }
+        Ok(())
+    }
+
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
         // Go's actionRun executes the global/player minus states in order.
         // State -4 is global, -3/-2 are player-wide, and -1 is command input.
         let mut common_changed = false;
         for common_no in [-4, -3, -2, -1] {
-            self.run_common_state(i, common_no)?;
+            self.run_common_state(i, common_no, false)?;
             if self.chars[i].pending_state.is_some() {
                 common_changed = true;
                 self.chars[i].apply_pending_state();
