@@ -1724,9 +1724,9 @@ impl Sim {
         counters.resize(controllers.len(), 0);
         for (index, ctrl) in controllers.iter().enumerate() {
             let carried = previous_ps.get(index).copied().unwrap_or(0);
-            counters[index] = if ctrl.persistent == 0 && carried > 1 {
+            counters[index] = if ctrl.persistent == i32::MAX && carried > 1 {
                 i32::MAX
-            } else if ctrl.persistent > 0 && carried == i32::MAX {
+            } else if ctrl.persistent != i32::MAX && carried == i32::MAX {
                 ctrl.persistent
             } else {
                 carried
