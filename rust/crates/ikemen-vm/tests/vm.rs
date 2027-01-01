@@ -10,6 +10,12 @@ fn normalizes_vel_x_in_parameter_expressions() {
 }
 
 #[test]
+fn parses_kfm_velmul_ifelse_expression() {
+    let src = ".85 * ifelse (AnimElemTime(6) < 0, 1, .8)";
+    assert!(parse_expression(src).is_ok(), "{:?}", parse_expression(src));
+}
+
+#[test]
 fn parses_const_references_and_cns_constants() {
     assert_eq!(
         parse_expression("const(velocity.walk.fwd.x)").unwrap(),
@@ -149,7 +155,7 @@ fn reports_expression_errors() {
     ));
     assert_eq!(
         parse_expression("1 $ 2").err(),
-        Some(ExprError::UnexpectedChar('$'))
+        Some(ExprError::TrailingInput("$".to_string()))
     );
 }
 

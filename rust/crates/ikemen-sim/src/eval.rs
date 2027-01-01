@@ -96,6 +96,22 @@ pub(crate) fn eval_ident(name: &str, ch: &CharState) -> Result<Value, EvalError>
         "animtime" => Value::Int(ch.anim_remaining),
         "animelem" => Value::Int(ch.anim_elem),
         "numexplod" => Value::Int(ch.num_explod),
+        "gametime" => Value::Int(ch.game_time),
+        "alive" => Value::Int(i32::from(ch.life > 0)),
+        "lifemax" => Value::Int(ch.constants.get("data.life").copied().unwrap_or(1000.0) as i32),
+        "powermax" => Value::Int(ch.constants.get("data.power").copied().unwrap_or(3000.0) as i32),
+        "dizzypoints" => Value::Int(
+            ch.constants
+                .get("data.dizzypoints")
+                .copied()
+                .unwrap_or(1000.0) as i32,
+        ),
+        "guardpoints" => Value::Int(
+            ch.constants
+                .get("data.guardpoints")
+                .copied()
+                .unwrap_or(1000.0) as i32,
+        ),
         "numhelper" => Value::Int(ch.num_helper),
         "numproj" => Value::Int(ch.num_proj),
         "velx" => Value::Float(ch.vel[0]),
@@ -105,6 +121,7 @@ pub(crate) fn eval_ident(name: &str, ch: &CharState) -> Result<Value, EvalError>
         "statetype" => Value::Str(format!("{:?}", ch.state.state_type).to_ascii_lowercase()),
         "movetype" => Value::Str(format!("{:?}", ch.state.move_type).to_ascii_lowercase()),
         "s" | "c" | "a" | "i" | "h" | "l" => Value::Str(lower.clone()),
+        _ if lower.starts_with('$') => Value::Float(ch.locals.get(&lower).copied().unwrap_or(0.0)),
         _ => return Err(EvalError::UnknownIdent(name.to_string())),
     })
 }
@@ -253,6 +270,33 @@ pub(crate) fn eval_binary_values(op: BinOp, l: Value, r: Value) -> Result<Value,
 pub(crate) fn apply_call(name: &str, args: &[Value], ch: &CharState) -> Result<Value, EvalError> {
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
+        "sysvar" => {
+            let idx = args
+                .first()
+                .ok_or_else(|| EvalError::WrongArity(name.to_string()))?
+                .as_i32();
+            Ok(Value::Int(ch.sysvars.get(&idx).copied().unwrap_or(0)))
+        }
+        "map" => {
+            let key = args
+                .first()
+                .ok_or_else(|| EvalError::WrongArity(name.to_string()))?;
+            let key = match key {
+                Value::Str(s) => s.clone(),
+                other => other.as_i32().to_string(),
+            };
+            Ok(Value::Int(ch.ext.map.get(&key).copied().unwrap_or(0)))
+        }
+        "cond" => {
+            if args.len() != 3 {
+                return Err(EvalError::WrongArity(name.to_string()));
+            }
+            if args[0].truthy() {
+                Ok(args[1].clone())
+            } else {
+                Ok(args[2].clone())
+            }
+        }
         // `constp` in char.go: localcoord.x / resolution * value.
         "const240p" | "const480p" | "const720p" | "const1080p" => {
             let base = match lower.as_str() {

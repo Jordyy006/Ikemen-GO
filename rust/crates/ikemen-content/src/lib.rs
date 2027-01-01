@@ -5,8 +5,9 @@
 //! and `[BGdef]` + background layers). Paths are resolved relative to the
 //! `.def` file.
 
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ikemen_air::AnimationTable;
 use ikemen_core::atoi;
@@ -44,6 +45,32 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, ContentError> {
 
 fn unquote(s: &str) -> String {
     s.trim().trim_matches('"').to_string()
+}
+
+/// `[Common] States` from `src/resources/defaultConfig.ini`.
+const COMMON_STATES: &[&str] = &[
+    "functions.zss",
+    "action.zss",
+    "demo.zss",
+    "dizzy.zss",
+    "guardbreak.zss",
+    "score.zss",
+    "system.zss",
+    "tag.zss",
+    "training.zss",
+];
+
+/// Finds the shared `data/` directory of an Ikemen install.
+fn find_data_dir(dir: &Path) -> PathBuf {
+    let mut cur = Some(dir);
+    while let Some(d) = cur {
+        let candidate = d.join("data");
+        if candidate.join("common.const").exists() || candidate.join("common1.cns.zss").exists() {
+            return candidate;
+        }
+        cur = d.parent();
+    }
+    PathBuf::from("data")
 }
 
 fn list(s: &str) -> Vec<String> {
@@ -109,15 +136,18 @@ impl CharDef {
             def.cmd = list(files.get("cmd").unwrap_or(""));
             // Same keys as the Go engine. Later files override earlier ones:
             // common states first, then `cns`, then `st`, `st0`..`st9`.
-            let keys = ["stcommon", "cns", "st"].map(String::from);
+            // Go's load order: character states (`cns`, `st`, `st0`..`st9`),
+            // then `stcommon` (common1.cns), then `Common.States`.
+            let keys = ["cns", "st"].map(String::from);
             for key in keys.into_iter().chain((0..10).map(|n| format!("st{n}"))) {
                 for file in list(files.get(&key).unwrap_or("")) {
-                    // ZSS state files are not supported yet.
-                    if !file.to_ascii_lowercase().ends_with(".zss") {
-                        def.cns.retain(|f| f != &file);
-                        def.cns.push(file);
-                    }
+                    def.cns.retain(|f| f != &file);
+                    def.cns.push(file);
                 }
+            }
+            for file in list(files.get("stcommon").unwrap_or("")) {
+                def.cns.retain(|f| f != &file);
+                def.cns.push(file);
             }
             def.sff = first(
                 files
@@ -155,31 +185,74 @@ impl LoadedChar {
     /// are resolved against.
     pub fn load_from_text(text: &str, dir: &Path) -> Result<Self, ContentError> {
         let def = CharDef::parse(text);
-        // Next to the `.def` first, then `data/` (shared files).
+        let data_dir = find_data_dir(dir);
+        // Next to the `.def` first, then the shared `data/` directory.
         let resolve = |name: &str| {
             let local = dir.join(name);
-            let shared = Path::new("data").join(name);
-            if !local.exists() && shared.exists() {
-                shared
-            } else {
+            let shared = data_dir.join(name);
+            // Prefer the local file; when absent, fall back to `data/` (and
+            // its `.zss` variant in the caller).
+            if local.exists() {
                 local
+            } else {
+                shared
             }
         };
 
-        let mut cns_text = String::new();
+        let mut constants: BTreeMap<String, f32> = BTreeMap::new();
+        let const_path = data_dir.join("common.const");
+        if let Ok(text) = read_text(&const_path) {
+            constants.extend(ikemen_vm::parse_constants(&text));
+        }
+
+        let mut zss = ikemen_vm::zss::ZssCompiler::new();
+        let mut cns = CnsFile::default();
+        // Common states first (`[Common] States`); functions defined here are
+        // available to character and common1 ZSS files.
+        for name in COMMON_STATES {
+            let path = data_dir.join(name);
+            let Ok(content) = read_text(&path) else {
+                continue;
+            };
+            let start = zss.warnings.len();
+            match zss.compile_file(&content, &constants) {
+                Ok(part) => cns.states.extend(part.states),
+                Err(e) => eprintln!("ZSS {}: {e}", path.display()),
+            }
+            for w in &zss.warnings[start..] {
+                eprintln!("ZSS {}: {w}", path.display());
+            }
+        }
         for file in &def.cns {
             let path = resolve(file);
-            // Ikemen only ships `common1.cns.zss` and ZSS is not ported, so a
-            // missing shared file must not reject the character.
-            if !path.exists() && file.eq_ignore_ascii_case("common1.cns") {
-                continue;
-            }
+            // Go falls back from `common1.cns` to `common1.cns.zss`.
+            let (path, is_zss) = if !path.exists() && file.eq_ignore_ascii_case("common1.cns") {
+                let alt = path.with_extension("cns.zss");
+                if alt.exists() {
+                    (alt, true)
+                } else {
+                    continue;
+                }
+            } else {
+                (path, file.to_ascii_lowercase().ends_with(".zss"))
+            };
             let content = read_text(&path)?;
-            cns_text.push_str(&content);
-            cns_text.push('\n');
+            constants.extend(ikemen_vm::parse_constants(&content));
+            let start = zss.warnings.len();
+            if is_zss {
+                match zss.compile_file(&content, &constants) {
+                    Ok(part) => cns.states.extend(part.states),
+                    Err(e) => return Err(ContentError::Cns(format!("{}: {e}", path.display()))),
+                }
+            } else {
+                let part = CnsFile::parse(&content)
+                    .map_err(|e| ContentError::Cns(format!("{}: {e:?}", path.display())))?;
+                cns.states.extend(part.states);
+            }
+            for w in &zss.warnings[start..] {
+                eprintln!("ZSS {}: {w}", path.display());
+            }
         }
-        let cns = CnsFile::parse(&cns_text)
-            .map_err(|e| ContentError::Cns(format!("{}: {e:?}", def.cns.join(", "))))?;
 
         let mut air_text = String::new();
         for file in &def.air {
@@ -214,7 +287,7 @@ impl LoadedChar {
             sff,
             anims,
             cns,
-            constants: ikemen_vm::parse_constants(&cns_text),
+            constants,
             snd,
             commands,
         })
@@ -372,7 +445,7 @@ mod real_def_tests {
             "[Files]\ncns = kfm.cns\nst = kfm.cns\nst1 = extra.cns\nstcommon = common1.cns\nsprite = kfm.sff\n",
         );
         assert_eq!(def.sff.as_deref(), Some("kfm.sff"));
-        assert_eq!(def.cns, vec!["common1.cns", "kfm.cns", "extra.cns"]);
+        assert_eq!(def.cns, vec!["kfm.cns", "extra.cns", "common1.cns"]);
     }
 
     #[test]

@@ -43,6 +43,9 @@ pub struct CompiledController {
     pub triggers: Vec<CompiledTrigger>,
     /// Pre-compiled parameter expressions (only for implemented controllers).
     pub params: HashMap<String, Vec<Op>>,
+    /// Multi-value (CSV) parameters, each element compiled as its own
+    /// expression (`VarRandom range = 10, 20`, `HitDef damage = 20, 5`, ...).
+    pub params_csv: HashMap<String, Vec<Vec<Op>>>,
     /// Raw parameter strings (for controllers that take literal keywords).
     pub raw_params: HashMap<String, String>,
     pub persistent: i32,
@@ -58,10 +61,13 @@ pub struct CompiledState {
 #[derive(Debug, Clone, Default)]
 pub struct StateTable {
     pub states: HashMap<i32, Arc<CompiledState>>,
+    /// Unsupported parameter expressions found while compiling, kept so
+    /// loading real characters reports gaps instead of failing silently.
+    pub warnings: BTreeSet<String>,
 }
 
 /// Controllers implemented by [`execute`].
-pub const SUPPORTED_CONTROLLERS: [&str; 152] = [
+pub const SUPPORTED_CONTROLLERS: [&str; 154] = [
     "changestate",
     "varset",
     "varadd",
@@ -170,6 +176,8 @@ pub const SUPPORTED_CONTROLLERS: [&str; 152] = [
     "makedust",
     "mapreset",
     "mapset",
+    "zsslet",
+    "zsssysvarset",
     "matchrestart",
     "modifybgctrl",
     "modifybgctrl3d",
@@ -250,6 +258,9 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         | "targetfacing" => &["id", "value"],
         "targetveladd" | "targetvelset" => &["id", "x", "y"],
         "varrandom" => &["v", "range"],
+        "zsslet" => &["value"],
+        "zsssysvarset" => &["v", "value"],
+        "mapset" => &["value"],
         "roundtimeadd" | "roundtimeset" | "trans" => &["value"],
         "width" | "height" | "remappal" => &[],
         _ => return None,
@@ -273,6 +284,7 @@ impl StateTable {
                     })
                     .collect();
                 let mut params = HashMap::new();
+                let mut params_csv: HashMap<String, Vec<Vec<Op>>> = HashMap::new();
                 if let Some(wanted) = wanted_params(&ctrl.name) {
                     for name in wanted {
                         let Some(raw) = ctrl.params.get(name) else {
@@ -281,28 +293,45 @@ impl StateTable {
                         if raw.is_empty() {
                             continue;
                         }
-                        // HitDef damage is a CSV pair ("damage = 20, 5"): the
-                        // first value is used until guard damage is ported.
-                        let source = if *name == "damage" {
-                            raw.split(',').next().unwrap_or("").trim().to_string()
+                        let arity = csv_arity(&ctrl.name, name);
+                        let sources = if arity > 1 {
+                            split_csv_params(raw, arity)
                         } else {
-                            raw.to_string()
+                            // Single-value params ignore trailing CSV values
+                            // until those components are implemented, without
+                            // splitting commas inside `ifelse(...)` or ranges.
+                            vec![split_csv_params(raw, 2)
+                                .into_iter()
+                                .next()
+                                .unwrap_or_default()]
                         };
-                        let normalized = ikemen_vm::normalize_expr(&source);
-                        let expr =
-                            parse_expression(&normalized).map_err(|e| CompileError::Param {
-                                state: entry.def.number,
-                                controller: ctrl.name.clone(),
-                                param: (*name).to_string(),
-                                message: e.to_string(),
-                            })?;
-                        params.insert((*name).to_string(), compile(&expr));
+                        let mut compiled = Vec::with_capacity(sources.len());
+                        for source in sources {
+                            let normalized = ikemen_vm::normalize_expr(&source);
+                            match parse_expression(&normalized) {
+                                Ok(expr) => compiled.push(compile(&expr)),
+                                Err(e) => {
+                                    table.warnings.insert(format!(
+                                        "state {} {}.{}: {} ({})",
+                                        entry.def.number, ctrl.name, name, e, normalized
+                                    ));
+                                    continue;
+                                }
+                            }
+                        }
+                        if arity > 1 {
+                            params_csv.insert((*name).to_string(), compiled.clone());
+                        }
+                        if let Some(first) = compiled.into_iter().next() {
+                            params.insert((*name).to_string(), first);
+                        }
                     }
                 }
                 controllers.push(CompiledController {
                     name: ctrl.name.clone(),
                     triggers,
                     params,
+                    params_csv,
                     raw_params: ctrl.params.entries.clone(),
                     persistent: ctrl.persistent,
                 });
@@ -321,6 +350,41 @@ impl StateTable {
     pub fn get(&self, number: i32) -> Option<&CompiledState> {
         self.states.get(&number).map(Arc::as_ref)
     }
+}
+
+/// Maximum number of comma-separated expressions a parameter accepts, as
+/// declared by `paramValue(..., VT_Int, N, ...)` in `compiler_functions.go`.
+fn csv_arity(controller: &str, param: &str) -> usize {
+    match (controller, param) {
+        ("varrandom", "range") | ("hitdef", "damage") | ("hitdef", "pausetime") => 2,
+        _ => 1,
+    }
+}
+
+/// Splits a parameter at top-level commas (ignoring commas inside `()` and
+/// string literals), up to `limit` expressions.
+fn split_csv_params(raw: &str, limit: usize) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut start = 0usize;
+    for (i, c) in raw.char_indices() {
+        match c {
+            '"' => in_str = !in_str,
+            '(' if !in_str => depth += 1,
+            ')' if !in_str => depth -= 1,
+            ',' if !in_str && depth == 0 && parts.len() + 1 < limit => {
+                parts.push(raw[start..i].trim().to_string());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = raw[start..].trim();
+    if !tail.is_empty() || parts.is_empty() {
+        parts.push(tail.to_string());
+    }
+    parts
 }
 
 /// Result of running one compiled controller.
@@ -782,14 +846,12 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         "depth" => Ok(ExecResult::Executed), // z-depth is not modelled in the 2D loop yet
         "varrandom" => {
             let v = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let literal: Vec<i32> = ctrl.raw_params.get("range").map_or_else(Vec::new, |raw| {
-                raw.split(',')
-                    .filter_map(|p| p.trim().parse().ok())
-                    .collect()
-            });
-            let (min, max) = match literal[..] {
-                [min, max] => (min, max),
-                _ => (0, param_i32(ctrl, "range", ch)?.unwrap_or(1000)),
+            // `paramValue(..., "range", VT_Int, 2, false)` in Go: one value is
+            // the upper bound [0, n], two values are [min, max].
+            let (min, max) = match ctrl.params_csv.get("range").map(Vec::as_slice) {
+                Some([lo, hi]) => (vm::run(lo, ch)?.as_i32(), vm::run(hi, ch)?.as_i32()),
+                Some([hi]) => (0, vm::run(hi, ch)?.as_i32()),
+                _ => (0, 1000),
             };
             let mut rng = ikemen_core::Rng::new(ch.var_seed);
             let r = rng.rand(min, max.max(min));
@@ -918,8 +980,24 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         "mapset" => {
             if let Some(key) = first_raw(ctrl, &["map", "name"]) {
                 let key = key.trim().trim_matches('"').to_string();
-                ch.ext.map.insert(key, raw_i32(ctrl, "value").unwrap_or(0));
+                let value = param_i32(ctrl, "value", ch)?
+                    .or_else(|| raw_i32(ctrl, "value"))
+                    .unwrap_or(0);
+                ch.ext.map.insert(key, value);
             }
+            Ok(ExecResult::Executed)
+        }
+        "zsslet" => {
+            if let Some(name) = first_raw(ctrl, &["name"]) {
+                let value = param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+                ch.locals.insert(name.trim().to_ascii_lowercase(), value);
+            }
+            Ok(ExecResult::Executed)
+        }
+        "zsssysvarset" => {
+            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
+            let value = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            ch.sysvars.insert(index, value);
             Ok(ExecResult::Executed)
         }
         "mapreset" => {
@@ -1204,10 +1282,12 @@ impl Default for Sim {
 
 impl Sim {
     pub fn new(table: StateTable) -> Self {
-        Self {
+        let mut sim = Self {
             table,
             ..Self::default()
-        }
+        };
+        sim.warnings.extend(sim.table.warnings.iter().cloned());
+        sim
     }
 
     pub fn add_char(&mut self, ch: CharState) -> usize {
@@ -1228,6 +1308,7 @@ impl Sim {
         table: StateTable,
         anims: AnimationTable,
     ) -> usize {
+        self.warnings.extend(table.warnings.iter().cloned());
         self.chars.push(ch);
         self.char_tables.push(Some(table));
         self.char_anims.push(Some(anims));
@@ -1273,7 +1354,9 @@ impl Sim {
     /// Advances every character by one tick, then physics and hit resolution.
     pub fn tick(&mut self) -> Result<(), EvalError> {
         // Entity counts for the `numexplod` / `numhelper` / `numproj` triggers.
+        let frame = self.frame;
         for i in 0..self.chars.len() {
+            self.chars[i].game_time = frame;
             let (mut ne, mut nh, mut np) = (0, 0, 0);
             for e in &self.entities {
                 if e.owner != i {
@@ -1591,6 +1674,7 @@ impl Sim {
         else {
             return Ok(());
         };
+        self.chars[i].locals.clear();
         if let Some(t) = def.state_type {
             self.chars[i].state.change_state_type(t);
         }

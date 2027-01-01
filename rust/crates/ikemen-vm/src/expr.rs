@@ -171,11 +171,15 @@ fn tokenize(input: &str) -> Result<Vec<Token>, ExprError> {
             }
             continue;
         }
-        if c.is_ascii_alphabetic() || c == '_' {
+        if c.is_ascii_alphabetic() || c == '_' || c == '$' {
             let start = i;
             // Dotted names are single tokens: `const(velocity.walk.fwd.x)`.
+            // `$name` is a ZSS local variable.
             while i < chars.len()
-                && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '.')
+                && (chars[i].is_ascii_alphanumeric()
+                    || chars[i] == '_'
+                    || chars[i] == '.'
+                    || chars[i] == '$')
             {
                 i += 1;
             }

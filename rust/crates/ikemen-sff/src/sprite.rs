@@ -498,7 +498,8 @@ impl Sprite {
                         i += 1;
                     }
                 } else {
-                    rb |= (d as u8) & (0xc0u8 >> rbc);
+                    // Go precedence: `d & 0xc0 >> rbc` == `(d & 0xc0) >> rbc`.
+                    rb |= ((d as u8) & 0xc0) >> rbc;
                     rbc += 2;
                     n = d & 0x3f;
                     if rbc < 8 {

@@ -15,15 +15,15 @@ been proven.
 | Area | Go source | Rust crate | Status |
 |---|---|---|---|
 | Numbers, rect, deterministic RNG | `common.go` | `ikemen-core` | ported — unit tests only |
-| SFF v1 / v2 sprites, palettes | `image.go` | `ikemen-sff` | ported — **synthetic fixtures only**, no real SFF v1/v2 in this repo, no Go parity diff yet |
+| SFF v1 / v2 sprites, palettes | `image.go` | `ikemen-sff` | porté — fixtures synthétiques + **vrai `kfm.sff` v2** (LZ5/PCX/RLE8/RLE5) décodé via test `KFM_DEF` ; correctif LZ5 trouvé par comparaison avec `Lz5Decode` Go. Un diff pixel Go↔Rust complet reste à faire |
 | AIR animations | `anim.go` | `ikemen-air` | ported — tested on repo `data/common.air` |
 | SND bank | `sound.go` | `ikemen-snd` | ported — synthetic fixture only, no real `.snd` in this repo |
 | INI/DEF sections | `common.go` (`IniSection`) | `ikemen-def` | ported — unit tests only |
 | FNT v1 / v2 fonts | `font.go` | `ikemen-font` | ported — synthetic FNT v1 + repo `font/default-3x5.{def,sff}` |
 | Character / stage content | `char.go` loading, `stage.go`, `.def` files | `ikemen-content` | **en cours (réduit)** — char `.def` (`[Files] cmd/cns/sff/anim/sound`), stage `.def` (`[StageInfo]`, `[BGdef]`, `[BG]` layers), tables d'états + anims **par personnage** dans `Sim::add_char_with` ; CLI `char-info` / `stage-info` ; l'app charge `<p1.def> <p2.def> [stage.def]` (plus de démo codée en dur) |
 | Rollback state skeleton | `state.go`, `char.go` (`StateState`) | `ikemen-state` | skeleton — fields added as the corresponding Go code is ported |
-| CNS parsing + trigger expressions | `compiler.go` | `ikemen-vm` | parser porté (fixtures CNS synthétiques) + compilation des triggers en bytecode (pile) |
-| VM + `Char` (début) | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | VM à pile + boucle de tick `Sim` ; **152 contrôleurs sur 158** (`ChangeState`, `VarSet/VarAdd`, `FVarSet/FVarAdd`, `VelSet/VelAdd/VelMul`, `PosSet/PosAdd`, `LifeAdd`, `PowerAdd`, `CtrlSet`, `HitDef`, `ChangeAnim`, `Gravity`, `Turn`, `Null`, `LifeSet`, `PowerSet`, `SelfState`, `ChangeAnim2`, `VarRangeSet`) ; poussée entre joueurs et murs ; boucle de combat réduite testée : physique (gravité aérienne, sol y=0), collisions Clsn1/Clsn2 depuis les frames AIR, HitDef (dégâts, un coup par activation), hitstun état 5000. Reste : stage/caméra, GetHitVar complet, HitDef complet (guard, hitboxes multiples, etc.) |
+| CNS + ZSS parsing / compilation | `compiler.go` (`stateCompileZSS`) | `ikemen-vm`, `ikemen-content` | parseur CNS + front-end ZSS (`[StateDef N; key: value;]`, `if/else`, `let`/`$local`, `call` inliné, `:=`, `ignoreHitPause`) abaissé vers `CnsFile` ; `Common.States` (`data/*.zss`), `data/common.const` et fallback `common1.cns` → `common1.cns.zss` ; **0 avertissement** sur `functions.zss`, `common1.cns.zss`, `demo.zss`, diagnostics explicites avec fichier + ligne pour les constructions non portées (`for`, `switch`, redirections `player(...),`) |
+| VM + `Char` (début) | `compiler.go`, `compiler_functions.go`, `bytecode.go`, `char.go` | `ikemen-sim` | VM à pile + boucle de tick `Sim` ; **154 noms reconnus** (dont ~93 cas explicites dans `apply`, les autres enregistrent des valeurs sans effet moteur complet) : distinguer *reconnu*, *compilé* et *implémenté* — voir `SUPPORTED_CONTROLLERS`. Paramètres CSV (`VarRandom range`, `HitDef damage`), `const(...)`, `const240p/480p/720p/1080p`, `Statedef -1`, entités (Explod/Helper/Projectile). Reste : effets réels de `NotHitBy`, `Pause`, `SuperPause`, `PlaySnd`, `DestroySelf`, `BindTo*`, palettes, sauvegarde d'état, stages complets |
 | Renderer (D3D11) | `render_d3d11_windows.go` | `ikemen-render`, `ikemen-app` | **fait (réduit)** — canvas logiciel RGBA8, blit sprites/animations, export PNG, CLI `render` ; fenêtre D3D11 (`windows` 0.58) présentant la scène CPU (personnages, barres de vie, sol, entrées clavier). Reste : renderer GPU de sprites, UI complète |
 | Boucle de combat (M4, réduite) | `char.go` (`actionRun`, `posUpdate`), `stage.go`, `camera.go` | `ikemen-sim::machine::Sim` | physique aérienne/sol, collision Clsn1/Clsn2 via frames AIR, HitDef simplifié, hitstun/hitpause, knockback + atterrissage, garde simple, corner push, caméra, round/timer/winner. Gate : round simulé sans rendu |
 | Audio, input, video, Lua | `audio_sdl.go`, `input.go`, `video_ffmpeg.go`, `script.go` | `ikemen-audio`, `ikemen-input`, `ikemen-script` | **partiel** — WAV PCM 8/16 + float32 décodé depuis les `.snd`, mixage stéréo `mix_stereo` ; parseur `.cmd` ; Lua 5.4 (`mlua`) avec hook `log`. Reste : sortie audio temps réel, buffer de commandes, API Lua complète, vidéo |
@@ -31,20 +31,26 @@ been proven.
 
 ### Validation gap
 
-- SFF tests build byte layouts by hand from `src/image.go`; they prove the
-  loader runs, not that it matches Go bit for bit.
-- AIR is the only parser exercised against repo data (`data/common.air`) and
-  FNT against the repo's `default-3x5` font.
-- The next validation step is a Go↔Rust differential harness: decode the same
-  inputs with `src/*.go` and the Rust crates and compare pixels/info.
-  No real `.sff` (v1) or `.snd` sample has been found in the repository; they
-  must be added as fixtures when available.
+- SFF unit tests still build synthetic byte layouts; a real Kung Fu Man
+  (`kfm.sff`, SFF v2) is validated locally by `KFM_DEF=<kfm.def> cargo test -p
+  ikemen-app --test kfm -- --nocapture` (not in this repo: game content is
+  gitignored). That test already caught a LZ5 bit-precedence mismatch with
+  `src/image.go`.
+- AIR is exercised against repo data (`data/common.air`) and FNT against
+  `font/default-3x5.{def,sff}`; ZSS is exercised against `data/common1.cns.zss`,
+  `data/functions.zss` and `data/demo.zss`.
+- Next: a full Go↔Rust differential harness on real KFM / kfm720 / stage / SND
+  (dimensions, offsets, palettes, decoded pixels, states, tick-by-tick state).
 
 ## Known gaps
 
-`command`, `AnimElem` and other unported triggers evaluate to false and are
-listed in `Sim::warnings`. No ground friction yet; sprite X offsets are not
-mirrored when a character faces left.
+- Unsupported ZSS constructs (`for`, `switch`, `player(...),` redirections) and
+  unsupported controller parameters are reported in `ZssCompiler::warnings` /
+  `StateTable::warnings` / `Sim::warnings` instead of failing silently.
+- Many declared controllers are still placeholders (no `NotHitBy`/`HitBy`,
+  `Pause`/`SuperPause`, `PlaySnd` effect, `DestroySelf`, `BindTo*`).
+- Menus, `config.ini`, `system.def`/`select.def`/`fight.def` are not implemented;
+  sprite X offsets are not mirrored when facing left.
 
 ## Test window (Windows)
 

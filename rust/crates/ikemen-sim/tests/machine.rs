@@ -1345,6 +1345,40 @@ trigger1 = time = 0
 }
 
 #[test]
+fn varrandom_compiles_two_bounds_and_dynamic_expressions() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, r1]
+type = VarRandom
+v = 0
+range = 10, 20
+trigger1 = time = 0
+[State 1, r2]
+type = VarRandom
+v = 1
+range = var(0) + 1, var(0) + 2
+trigger1 = time = 0
+[State 1, r3]
+type = VarRandom
+v = 2
+range = 5
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    let a = sim.chars[idx].vars[0];
+    assert!((10..=20).contains(&a));
+    let b = sim.chars[idx].vars[1];
+    assert!((a + 1..=a + 2).contains(&b));
+    assert!((0..=5).contains(&sim.chars[idx].vars[2]));
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]

@@ -182,6 +182,12 @@ pub struct CharState {
     pub constants: std::collections::BTreeMap<String, f32>,
     /// Character coordinate space (`[Info] localcoord`), 320x240 by default.
     pub localcoord: [f32; 2],
+    /// ZSS local variables (`$name`), cleared on state entry.
+    pub locals: std::collections::BTreeMap<String, f32>,
+    /// ZSS `sysVar(n)` values.
+    pub sysvars: std::collections::BTreeMap<i32, i32>,
+    /// Global frame counter (`gameTime`).
+    pub game_time: i32,
     pub ctrl: bool,
     /// `var(n)` values.
     pub vars: Vec<i32>,
@@ -270,6 +276,9 @@ impl Default for CharState {
             gravity: 0.44,
             constants: default_constants(),
             localcoord: [320.0, 240.0],
+            locals: std::collections::BTreeMap::new(),
+            sysvars: std::collections::BTreeMap::new(),
+            game_time: 0,
             ctrl: true,
             vars: vec![0; DEFAULT_VAR_COUNT],
             fvars: vec![0.0; DEFAULT_FVAR_COUNT],

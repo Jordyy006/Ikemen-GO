@@ -102,7 +102,8 @@ pub struct StateDef {
 }
 
 impl StateDef {
-    fn from_section(number: i32, params: IniSection) -> Result<Self, CnsError> {
+    /// Builds a StateDef from its header parameters (CNS or lowered ZSS).
+    pub fn from_params(number: i32, params: IniSection) -> Result<Self, CnsError> {
         let state_type = match params.get("type") {
             Some(d) => Some(StateType::parse(d)?),
             None => None,
@@ -196,7 +197,7 @@ impl CnsFile {
             i += 1;
             let pairs = parse_kv_section(&lines, &mut i);
             let params = section_from_pairs(&pairs);
-            let def = StateDef::from_section(number, params)?;
+            let def = StateDef::from_params(number, params)?;
             let mut controllers = Vec::new();
 
             while i < lines.len() {
@@ -320,6 +321,11 @@ fn normalize_trigger_names(src: &str) -> String {
         ("vel y", "vely"),
         ("pos x", "posx"),
         ("pos y", "posy"),
+        ("p2dist x", "p2distx"),
+        ("p2dist y", "p2disty"),
+        ("p2Dist x", "p2distx"),
+        ("p2Dist y", "p2disty"),
+        ("enemy ,", "1 &&"),
     ] {
         s = s.replace(from, to);
     }

@@ -7,6 +7,7 @@
 pub mod bytecode;
 pub mod cns;
 pub mod expr;
+pub mod zss;
 
 pub use cns::{
     normalize_expr, parse_constants, parse_trigger_number, CnsError, CnsFile, Controller, MoveType,
