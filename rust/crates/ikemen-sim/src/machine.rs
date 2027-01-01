@@ -2417,12 +2417,38 @@ mod input_runtime_tests {
         let mut sim = sim_with_cns(
             "[Statedef -2]\n[State -2, count]\ntype = VarAdd\nv = 0\nvalue = 1\npersistent = 2\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n",
         );
-        sim.run_common_state(0, -2).unwrap();
+        sim.run_common_state(0, -2, false).unwrap();
         assert_eq!(sim.chars[0].vars[0], 1);
         sim.run_common_state(0, -2).unwrap();
         assert_eq!(sim.chars[0].vars[0], 1);
         sim.run_common_state(0, -2).unwrap();
         assert_eq!(sim.chars[0].vars[0], 2);
+    }
+
+    #[test]
+    fn ignore_hit_pause_controllers_run_without_advancing_state_time() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\n[State 0, during hitpause]\ntype = VarAdd\nv = 0\nvalue = 1\nignorehitpause = 1\ntrigger1 = 1\n[State 0, frozen controller]\ntype = VarAdd\nv = 1\nvalue = 1\ntrigger1 = 1\n",
+        );
+        sim.chars[0].hitpause = 2;
+        sim.tick().unwrap();
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].vars[0], 1);
+        assert_eq!(sim.chars[0].vars[1], 0);
+        assert_eq!(sim.chars[0].state.time, 0);
+        assert_eq!(sim.chars[0].anim_time, 0);
+    }
+
+    #[test]
+    fn hitpause_state_change_reconciles_persistent_counters() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\n[Statedef 200]\ntype = S\nphysics = S\n[State 200, once]\ntype = VarAdd\nv = 0\nvalue = 1\ntrigger1 = 1\n[State 200, timed]\ntype = VarAdd\nv = 1\nvalue = 1\npersistent = 2\ntrigger1 = 1\n",
+        );
+        sim.chars[0].state.ps = vec![4, i32::MAX];
+        sim.chars[0].pending_state = Some(200);
+        sim.tick_hitpause_char(0).unwrap();
+        assert_eq!(sim.chars[0].state.no, 200);
+        assert_eq!(sim.chars[0].state.ps, vec![i32::MAX, 2]);
     }
 
     #[test]
