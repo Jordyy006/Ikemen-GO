@@ -46,6 +46,72 @@ fn compiles_real_common1_zss_with_functions() {
 }
 
 #[test]
+fn resolves_all_const_statedefs_in_real_common_files() {
+    let constants = parse_constants(&data("common.const"));
+    let mut zss = ZssCompiler::new();
+    let mut found = 0;
+    for name in ["dizzy.zss", "guardbreak.zss", "tag.zss"] {
+        let text = data(name);
+        let cns = zss.compile_file(&text, &constants).unwrap();
+        for line in text.lines() {
+            let Some(rest) = line.trim().strip_prefix("[StateDef const(") else {
+                continue;
+            };
+            let key = rest.split(')').next().unwrap().trim().to_ascii_lowercase();
+            let expected = constants[&key] as i32;
+            assert!(
+                cns.states.iter().any(|s| s.def.number == expected),
+                "{name}: missing state {expected} from const({key})"
+            );
+            found += 1;
+        }
+    }
+    assert_eq!(found, 12);
+}
+
+#[test]
+fn core_common_zss_files_compile_with_zero_warnings() {
+    let constants = parse_constants(&data("common.const"));
+    let mut zss = ZssCompiler::new();
+    assert!(
+        zss.compile_file(&data("functions.zss"), &constants)
+            .unwrap()
+            .states
+            .len()
+            == 1
+    );
+    assert!(
+        zss.compile_file(&data("common1.cns.zss"), &constants)
+            .unwrap()
+            .states
+            .len()
+            > 50
+    );
+    assert!(
+        zss.compile_file(&data("demo.zss"), &constants)
+            .unwrap()
+            .states
+            .len()
+            == 1
+    );
+    assert!(zss.warnings.is_empty(), "warnings: {:?}", zss.warnings);
+}
+
+#[test]
+fn ignore_hit_pause_block_sets_flag_on_controllers() {
+    let mut zss = ZssCompiler::new();
+    let cns = zss
+        .compile_file(
+            "[StateDef 0;]\nignoreHitPause{\n\tnull{}\n}\n",
+            &BTreeMap::new(),
+        )
+        .unwrap();
+    assert_eq!(cns.states.len(), 1);
+    assert_eq!(cns.states[0].controllers.len(), 1);
+    assert_eq!(cns.states[0].controllers[0].ignore_hit_pause, Some(true));
+}
+
+#[test]
 fn lowers_if_else_and_zss_locals_to_controllers() {
     let mut zss = ZssCompiler::new();
     let src = "\

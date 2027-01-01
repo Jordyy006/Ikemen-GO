@@ -400,7 +400,13 @@ impl<'a> Parser<'a> {
             let mut persistent = 1;
             let mut ignore_hit_pause = None;
             loop {
-                if self.peek().is_some_and(|t| t.is_ident("ignorehitpause")) {
+                // `ignoreHitPause if ...` is a prefix; a bare `ignoreHitPause{...}`
+                // is a standalone block handled below.
+                let ignore_prefix = self.peek().is_some_and(|t| t.is_ident("ignorehitpause"))
+                    && (self.peek_at(1).is_some_and(|t| t.is_ident("if"))
+                        || (self.peek_at(1).is_some_and(|t| t.is_ident("persistent"))
+                            && self.peek_at(2).and_then(Tok::as_op) == Some("(")));
+                if ignore_prefix {
                     self.next();
                     ignore_hit_pause = Some(true);
                 } else if self.peek().is_some_and(|t| t.is_ident("persistent"))
@@ -486,14 +492,13 @@ impl<'a> Parser<'a> {
                 });
                 continue;
             }
-            if matches!(
-                self.peek()
-                    .map(|t| t.text().to_ascii_lowercase())
-                    .as_deref(),
-                Some("for" | "while" | "switch" | "break" | "continue" | "return")
-            ) {
+            if let Some(kw @ ("for" | "while" | "switch" | "break" | "continue" | "return")) = self
+                .peek()
+                .map(|t| t.text().to_ascii_lowercase())
+                .as_deref()
+            {
                 self.warn("unsupported ZSS control flow statement (skipped)");
-                self.skip_statement();
+                self.skip_statement(matches!(kw, "for" | "while" | "switch"));
                 continue;
             }
             if let Some(Tok::Id(head)) = self.peek().cloned() {
@@ -520,19 +525,43 @@ impl<'a> Parser<'a> {
         Ok(out)
     }
 
-    fn skip_statement(&mut self) {
-        let mut depth = 0i32;
-        while let Some(tok) = self.next() {
-            match tok.as_op() {
-                Some("{") => depth += 1,
-                Some("}") => {
-                    depth -= 1;
-                    if depth <= 0 {
-                        break;
-                    }
+    fn skip_statement(&mut self, has_block: bool) {
+        if has_block {
+            // Consume a `for`/`while`/`switch` header (including semicolons in
+            // `for (...; ...; ...)`), then its balanced `{ ... }` body.
+            let mut parens = 0i32;
+            while let Some(tok) = self.next() {
+                match tok.as_op() {
+                    Some("[") if parens <= 0 => return,
+                    Some("(") | Some("[") => parens += 1,
+                    Some(")") | Some("]") => parens -= 1,
+                    Some("{") if parens <= 0 => break,
+                    _ => {}
                 }
-                Some(";") if depth == 0 => break,
-                _ => {}
+            }
+            let mut braces = 1i32;
+            while let Some(tok) = self.next() {
+                match tok.as_op() {
+                    Some("{") => braces += 1,
+                    Some("}") => {
+                        braces -= 1;
+                        if braces <= 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            while let Some(tok) = self.peek() {
+                if tok.as_op() == Some(";") {
+                    self.next();
+                    break;
+                }
+                if tok.as_op() == Some("}") {
+                    break;
+                }
+                self.next();
             }
         }
     }
@@ -643,22 +672,21 @@ impl<'a> Parser<'a> {
 }
 
 fn resolve_state_number(src: &str, constants: &BTreeMap<String, f32>) -> i32 {
-    let s = src.trim();
+    // `join_tokens` inserts spaces between tokens (`const ( StateFoo )`), so
+    // compact before matching `const(...)` or `+1`.
+    let compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
+    let lower = compact.to_ascii_lowercase();
     // StateDef +1 is the special internal state -10 in Go's scanStateDef.
-    if s.replace(' ', "") == "+1" {
+    if lower == "+1" {
         return -10;
     }
-    if let Some(inner) = s
+    if let Some(inner) = lower
         .strip_prefix("const(")
-        .or_else(|| s.strip_prefix("Const("))
         .and_then(|v| v.strip_suffix(')'))
     {
-        return constants
-            .get(&inner.trim().to_ascii_lowercase())
-            .copied()
-            .unwrap_or(0.0) as i32;
+        return constants.get(inner).copied().unwrap_or(0.0) as i32;
     }
-    s.replace(' ', "").parse().unwrap_or(0)
+    compact.parse().unwrap_or(0)
 }
 
 fn and_expr(a: Expr, b: Expr) -> Expr {
@@ -775,13 +803,15 @@ impl ZssCompiler {
         let items = p.parse_items(constants)?;
         self.warnings.extend(p.warnings);
         let mut out = CnsFile::default();
+        let mut seen_in_file = std::collections::HashSet::new();
         for item in items {
             match item {
                 Item::Function(f) => {
-                    if self.functions.contains_key(&f.name) {
+                    if !seen_in_file.insert(f.name.clone()) {
                         self.warnings
-                            .push(format!("ZSS: duplicate function {} ignored", f.name));
-                    } else {
+                            .push(format!("ZSS: duplicate function {} in same file", f.name));
+                    } else if !self.functions.contains_key(&f.name) {
+                        // First loaded function wins across files (Go's rule).
                         self.functions.insert(f.name.clone(), f);
                     }
                 }
@@ -923,8 +953,8 @@ impl ZssCompiler {
                             source: format!("zss:{line}"),
                         }],
                         params: ini,
-                        persistent: *p,
-                        ignore_hit_pause: *ignore_hit_pause,
+                        persistent: if *p == 1 { persistent } else { *p },
+                        ignore_hit_pause: ihp.or(*ignore_hit_pause),
                         source: format!("zss:{line} {name}"),
                     });
                 }
@@ -1127,8 +1157,8 @@ fn has_top_level_comma(s: &str) -> bool {
     for c in s.chars() {
         match c {
             '"' => in_str = !in_str,
-            '(' if !in_str => depth += 1,
-            ')' if !in_str => depth -= 1,
+            '(' | '[' if !in_str => depth += 1,
+            ')' | ']' if !in_str => depth -= 1,
             ',' if !in_str && depth == 0 => return true,
             _ => {}
         }

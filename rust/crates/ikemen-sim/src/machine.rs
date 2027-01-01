@@ -371,8 +371,8 @@ fn split_csv_params(raw: &str, limit: usize) -> Vec<String> {
     for (i, c) in raw.char_indices() {
         match c {
             '"' => in_str = !in_str,
-            '(' if !in_str => depth += 1,
-            ')' if !in_str => depth -= 1,
+            '(' | '[' if !in_str => depth += 1,
+            ')' | ']' if !in_str => depth -= 1,
             ',' if !in_str && depth == 0 && parts.len() + 1 < limit => {
                 parts.push(raw[start..i].trim().to_string());
                 start = i + 1;

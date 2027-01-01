@@ -73,6 +73,62 @@ fn find_data_dir(dir: &Path) -> PathBuf {
     PathBuf::from("data")
 }
 
+/// Resolves `[Common] States0..N` from the active config, in Go's sorted-key
+/// order (`sys.cfg.Common.States`). Falls back to the default file list.
+fn common_states_files(data_dir: &Path) -> Vec<PathBuf> {
+    let root = data_dir.parent().unwrap_or_else(|| Path::new("."));
+    let fallback = || COMMON_STATES.iter().map(|s| data_dir.join(s)).collect();
+    let config = [
+        root.join("save/config.ini"),
+        PathBuf::from("save/config.ini"),
+        root.join("src/resources/defaultConfig.ini"),
+        PathBuf::from("src/resources/defaultConfig.ini"),
+    ]
+    .into_iter()
+    .find(|p| p.exists());
+    let Some(config) = config else {
+        return fallback();
+    };
+    let Ok(text) = read_text(&config) else {
+        return fallback();
+    };
+    parse_common_states(&text, root, data_dir)
+}
+
+/// Parses `[Common] States[0-9]*` from a config file's text.
+pub fn parse_common_states(text: &str, root: &Path, data_dir: &Path) -> Vec<PathBuf> {
+    let doc = IniDocument::parse(text);
+    let Some(common) = doc.section("common") else {
+        return COMMON_STATES.iter().map(|s| data_dir.join(s)).collect();
+    };
+    let mut entries: Vec<(String, Vec<String>)> = common
+        .entries
+        .iter()
+        .filter(|(k, _)| {
+            let kl = k.to_ascii_lowercase();
+            kl == "states"
+                || (kl.starts_with("states") && kl[6..].bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map(|(k, v)| (k.to_ascii_lowercase(), list(v)))
+        .collect();
+    if entries.is_empty() {
+        return COMMON_STATES.iter().map(|s| data_dir.join(s)).collect();
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = Vec::new();
+    for (_, files) in entries {
+        for f in files {
+            let p = root.join(&f);
+            out.push(if p.exists() {
+                p
+            } else {
+                data_dir.join(Path::new(&f).file_name().unwrap_or_default())
+            });
+        }
+    }
+    out
+}
+
 fn list(s: &str) -> Vec<String> {
     s.split(',')
         .map(unquote)
@@ -207,22 +263,16 @@ impl LoadedChar {
 
         let mut zss = ikemen_vm::zss::ZssCompiler::new();
         let mut cns = CnsFile::default();
-        // Common states first (`[Common] States`); functions defined here are
-        // available to character and common1 ZSS files.
-        for name in COMMON_STATES {
-            let path = data_dir.join(name);
-            let Ok(content) = read_text(&path) else {
-                continue;
-            };
-            let start = zss.warnings.len();
-            match zss.compile_file(&content, &constants) {
-                Ok(part) => cns.states.extend(part.states),
-                Err(e) => eprintln!("ZSS {}: {e}", path.display()),
-            }
-            for w in &zss.warnings[start..] {
-                eprintln!("ZSS {}: {w}", path.display());
+        let common_states = common_states_files(&data_dir);
+        // Pre-register ZSS functions from `[Common] States` so character and
+        // common1 scripts can `call` them; their states are appended last,
+        // matching Go's compile order and StateDef priority.
+        for path in &common_states {
+            if let Ok(content) = read_text(path) {
+                let _ = zss.compile_file(&content, &constants);
             }
         }
+        zss.warnings.clear();
         for file in &def.cns {
             let path = resolve(file);
             // Go falls back from `common1.cns` to `common1.cns.zss`.
@@ -248,6 +298,20 @@ impl LoadedChar {
                 let part = CnsFile::parse(&content)
                     .map_err(|e| ContentError::Cns(format!("{}: {e:?}", path.display())))?;
                 cns.states.extend(part.states);
+            }
+            for w in &zss.warnings[start..] {
+                eprintln!("ZSS {}: {w}", path.display());
+            }
+        }
+        // `[Common] States` are compiled last, as in `charCompile` (compiler.go).
+        for path in &common_states {
+            let Ok(content) = read_text(path) else {
+                continue;
+            };
+            let start = zss.warnings.len();
+            match zss.compile_file(&content, &constants) {
+                Ok(part) => cns.states.extend(part.states),
+                Err(e) => eprintln!("ZSS {}: {e}", path.display()),
             }
             for w in &zss.warnings[start..] {
                 eprintln!("ZSS {}: {w}", path.display());
@@ -405,6 +469,22 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_active_common_states_in_sorted_key_order() {
+        let root = Path::new("game");
+        let data = root.join("data");
+        let paths = parse_common_states(
+            "[Common]\nStates2 = data/z.zss\nStates0 = data/a.zss, data/b.zss\nOther = x\n",
+            root,
+            &data,
+        );
+        let names: Vec<String> = paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["a.zss", "b.zss", "z.zss"]);
+    }
 
     #[test]
     fn parses_char_def_files() {

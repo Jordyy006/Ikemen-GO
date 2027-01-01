@@ -1379,6 +1379,28 @@ trigger1 = time = 0
 }
 
 #[test]
+fn csv_params_respect_bracket_ranges() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, r]
+type = VarSet
+v = 0
+value = ifelse(anim = [1, 2], 7, 9)
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    ch.anim_no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[idx].vars[0], 7);
+    assert!(sim.warnings.is_empty(), "{:?}", sim.warnings);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
