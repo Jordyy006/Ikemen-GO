@@ -1596,7 +1596,11 @@ impl Sim {
                 continue;
             }
             self.chars[i].common_state_ps.get_mut(&common_no).unwrap()[index] =
-                if ctrl.persistent == 0 { i32::MAX } else { ctrl.persistent };
+                if ctrl.persistent == 0 {
+                    i32::MAX
+                } else {
+                    ctrl.persistent
+                };
             let result = if ctrl.name.starts_with("target") {
                 run_target_controller(ctrl, &mut self.chars, i)
             } else {
@@ -1751,7 +1755,10 @@ impl Sim {
             Some(10)
         } else if !down && state_type == StateType::C && !matches!(state_no, 10 | 12) {
             Some(12)
-        } else if state_type == StateType::S && (forward ^ back) && !matches!(state_no, 10 | 12 | 20 | 100) {
+        } else if state_type == StateType::S
+            && (forward ^ back)
+            && !matches!(state_no, 10 | 12 | 20 | 100)
+        {
             Some(20)
         } else if state_no == 20 && forward == back {
             Some(0)
