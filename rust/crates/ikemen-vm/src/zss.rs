@@ -1232,7 +1232,6 @@ mod tests {
         assert_eq!(file.states[0].controllers[0].persistent, 2);
     }
 
-
     #[test]
     fn unknown_statedef_constant_is_an_error() {
         let mut compiler = ZssCompiler::new();
