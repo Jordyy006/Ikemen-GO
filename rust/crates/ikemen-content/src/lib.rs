@@ -141,6 +141,11 @@ impl LoadedChar {
         let mut cns_text = String::new();
         for file in &def.cns {
             let path = resolve(file);
+            // Ikemen only ships `common1.cns.zss` and ZSS is not ported, so a
+            // missing shared file must not reject the character.
+            if !path.exists() && file.eq_ignore_ascii_case("common1.cns") {
+                continue;
+            }
             let content = read_text(&path)?;
             cns_text.push_str(&content);
             cns_text.push('\n');
@@ -339,6 +344,12 @@ mod real_def_tests {
         );
         assert_eq!(def.sff.as_deref(), Some("kfm.sff"));
         assert_eq!(def.cns, vec!["common1.cns", "kfm.cns", "extra.cns"]);
+    }
+
+    #[test]
+    fn a_missing_common1_does_not_reject_the_character() {
+        let dir = std::env::temp_dir();
+        assert!(LoadedChar::load_from_text("[Files]\nstcommon = common1.cns\n", &dir).is_ok());
     }
 
     #[test]
