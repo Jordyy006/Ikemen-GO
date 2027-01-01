@@ -341,6 +341,12 @@ type = S
 physics = S
 anim = 0
 
+[State 0, attack]
+type = ChangeState
+value = 200
+ctrl = 0
+trigger1 = command = "a"
+
 [Statedef 200]
 type = S
 movetype = A
@@ -382,8 +388,14 @@ Clsn2: 1
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(format!("{name}.cns")), TEST_CNS).unwrap();
         fs::write(dir.join(format!("{name}.air")), TEST_AIR).unwrap();
-        let def =
-            format!("[Info]\nname = \"{name}\"\n[Files]\ncns = {name}.cns\nanim = {name}.air\n");
+        fs::write(
+            dir.join(format!("{name}.cmd")),
+            "[Command]\\nname = \"a\"\\ncommand = a\\ntime = 15\\nbuffer.time = 1\\n",
+        )
+        .unwrap();
+        let def = format!(
+            "[Info]\\nname = \"{name}\"\\n[Files]\\ncmd = {name}.cmd\\ncns = {name}.cns\\nanim = {name}.air\\n"
+        );
         let def_path = dir.join(format!("{name}.def"));
         fs::write(&def_path, def).unwrap();
         def_path.to_string_lossy().into_owned()
@@ -408,7 +420,10 @@ Clsn2: 1
         game.sim.chars[1].facing = -1.0;
         let attack = Input {
             players: [
-                PadState { a: true, ..PadState::default() },
+                PadState {
+                    a: true,
+                    ..PadState::default()
+                },
                 PadState::default(),
             ],
             ..Input::default()
@@ -419,6 +434,39 @@ Clsn2: 1
         }
         assert_eq!(game.sim.chars[1].life, LIFE - 80);
         game.draw();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn p2_uses_its_own_cmd_file_and_input_buffer() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-app-p2-input-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let p1 = write_char(&dir, "p1");
+        let p2 = write_char(&dir, "p2");
+        let mut game = Game::new(&[p1, p2]).unwrap();
+        game.sim.chars[0].pos = [-20.0, 0.0];
+        game.sim.chars[1].pos = [20.0, 0.0];
+        game.sim.chars[0].facing = 1.0;
+        game.sim.chars[1].facing = -1.0;
+
+        game.tick(Input {
+            players: [
+                PadState::default(),
+                PadState {
+                    a: true,
+                    ..PadState::default()
+                },
+            ],
+            ..Input::default()
+        })
+        .unwrap();
+
+        assert_eq!(game.sim.chars[0].state.no, 0);
+        assert_eq!(game.sim.chars[1].state.no, 200);
         let _ = fs::remove_dir_all(&dir);
     }
 
