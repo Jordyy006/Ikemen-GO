@@ -559,6 +559,11 @@ impl ScreenpackDef {
             .stages
             .get(index)
             .ok_or_else(|| ContentError::Io(format!("stage index {index} is out of range")))?;
+        if entry.definition.to_ascii_lowercase().ends_with(".zip") {
+            return Err(ContentError::Io(
+                "stage ZIP packages are not supported by the Rust loader yet".into(),
+            ));
+        }
         let mut definition = entry.definition.replace('\\', "/");
         if !definition.to_ascii_lowercase().ends_with(".def") {
             definition.push_str(".def");
