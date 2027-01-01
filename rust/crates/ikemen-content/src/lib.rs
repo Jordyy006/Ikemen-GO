@@ -268,8 +268,13 @@ impl LoadedChar {
         // common1 scripts can `call` them; their states are appended last,
         // matching Go's compile order and StateDef priority.
         for path in &common_states {
-            if let Ok(content) = read_text(path) {
-                let _ = zss.compile_file(&content, &constants);
+            // Missing optional common-state files are skipped, but a file that
+            // exists and fails to compile must not silently disappear.
+            if path.exists() {
+                let content = read_text(path)?;
+                zss.compile_file(&content, &constants).map_err(|e| {
+                    ContentError::Cns(format!("{}: {e}", path.display()))
+                })?;
             }
         }
         zss.warnings.clear();
@@ -311,7 +316,9 @@ impl LoadedChar {
             let start = zss.warnings.len();
             match zss.compile_file(&content, &constants) {
                 Ok(part) => cns.states.extend(part.states),
-                Err(e) => eprintln!("ZSS {}: {e}", path.display()),
+                Err(e) => {
+                    return Err(ContentError::Cns(format!("{}: {e}", path.display())));
+                }
             }
             for w in &zss.warnings[start..] {
                 eprintln!("ZSS {}: {w}", path.display());
