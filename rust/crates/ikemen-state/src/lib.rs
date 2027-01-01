@@ -95,7 +95,7 @@ pub struct HitDefRun {
 
 /// One active HitBy / NotHitBy slot. The eight slots are shared by both
 /// controllers, matching the engine's per-character slot table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HitBySlot {
     /// Attack attribute expression, for example "S, NA". None means no
     /// attribute constraint was supplied.
@@ -109,19 +109,6 @@ pub struct HitBySlot {
     pub player_id: Option<i32>,
     /// Stacked slots use OR between themselves; non-stacked slots use AND.
     pub stack: bool,
-}
-
-impl Default for HitBySlot {
-    fn default() -> Self {
-        Self {
-            attr: None,
-            time: 0,
-            not: false,
-            player_no: None,
-            player_id: None,
-            stack: false,
-        }
-    }
 }
 
 /// Kind of spawned entity.
