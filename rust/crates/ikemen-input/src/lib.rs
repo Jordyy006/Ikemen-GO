@@ -407,10 +407,16 @@ time = 15
             ..PadState::default()
         });
         assert!(buf.matches(&def));
-        buf.push(PadState { a: true, ..PadState::default() });
+        buf.push(PadState {
+            a: true,
+            ..PadState::default()
+        });
         assert!(!buf.matches(&def));
         buf.push(PadState::default());
-        buf.push(PadState { a: true, ..PadState::default() });
+        buf.push(PadState {
+            a: true,
+            ..PadState::default()
+        });
         assert!(buf.matches(&def));
     }
 
