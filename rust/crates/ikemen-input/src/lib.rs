@@ -257,7 +257,13 @@ impl CommandBuffer {
         if self.frames.len() < 3 {
             return false;
         }
-        let held = |pad: &PadState| if forward { pad.forward } else { pad.back };
+        let held = |pad: &PadState| {
+            if forward {
+                pad.forward && !pad.back
+            } else {
+                pad.back && !pad.forward
+            }
+        };
         let last = self.frames.len() - 1;
         if !held(&self.frames[last]) || held(&self.frames[last - 1]) {
             return false;
