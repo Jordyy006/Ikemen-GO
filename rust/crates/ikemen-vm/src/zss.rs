@@ -336,9 +336,8 @@ impl<'a> Parser<'a> {
             params.insert(&key.to_ascii_lowercase(), join_tokens(&value));
         }
         self.warnings.append(&mut p.warnings);
-        let number = resolve_state_number(&join_tokens(&number_toks), constants).map_err(
-            |message| ZssError::Syntax { line, message },
-        )?;
+        let number = resolve_state_number(&join_tokens(&number_toks), constants)
+            .map_err(|message| ZssError::Syntax { line, message })?;
         // Parse the block body.
         let stmts = self.parse_stmts(false)?;
         Ok(Item::State {
@@ -673,10 +672,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn resolve_state_number(
-    src: &str,
-    constants: &BTreeMap<String, f32>,
-) -> Result<i32, String> {
+fn resolve_state_number(src: &str, constants: &BTreeMap<String, f32>) -> Result<i32, String> {
     // `join_tokens` inserts spaces between tokens, so compact before matching.
     let compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
     let lower = compact.to_ascii_lowercase();
@@ -1236,7 +1232,7 @@ mod tests {
         assert_eq!(file.states[0].controllers[0].persistent, 2);
     }
 
- 
+
     #[test]
     fn unknown_statedef_constant_is_an_error() {
         let mut compiler = ZssCompiler::new();
