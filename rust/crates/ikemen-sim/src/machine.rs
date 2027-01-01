@@ -1388,10 +1388,11 @@ impl Sim {
             self.chars[i].num_helper = nh;
             self.chars[i].num_proj = np;
         }
+        let hitpaused_this_tick: Vec<bool> =
+            self.chars.iter().map(|ch| ch.hitpause > 0).collect();
         for i in 0..self.chars.len() {
-            if self.chars[i].hitpause > 0 {
+            if hitpaused_this_tick[i] {
                 self.tick_hitpause_char(i)?;
-                self.chars[i].hitpause -= 1;
             } else {
                 self.tick_char(i)?;
             }
@@ -1405,7 +1406,9 @@ impl Sim {
         }
         self.tick_helpers();
         for e in &mut self.entities {
-            if e.kind == EntityKind::Helper {
+            if e.kind == EntityKind::Helper
+                || hitpaused_this_tick.get(e.owner).copied().unwrap_or(false)
+            {
                 continue;
             }
             e.pos[0] += e.vel[0];
@@ -1453,6 +1456,11 @@ impl Sim {
         }
         self.apply_physics();
         self.push_and_clamp();
+        for (i, was_hitpaused) in hitpaused_this_tick.into_iter().enumerate() {
+            if was_hitpaused {
+                self.chars[i].hitpause = self.chars[i].hitpause.saturating_sub(1);
+            }
+        }
         self.resolve_hits();
         self.resolve_projectiles();
         self.update_camera();
@@ -1997,6 +2005,9 @@ impl Sim {
             }
         }
         for ch in &mut self.chars {
+            if ch.hitpause > 0 {
+                continue;
+            }
             if ch.screen_bound {
                 ch.pos[0] = ch.pos[0].clamp(left, right);
             }
@@ -2012,6 +2023,8 @@ impl Sim {
                     || (pa[1] - pb[1]).abs() >= PUSH_HEIGHT
                     || self.chars[a].life <= 0
                     || self.chars[b].life <= 0
+                    || self.chars[a].hitpause > 0
+                    || self.chars[b].hitpause > 0
                 {
                     continue;
                 }
@@ -2034,7 +2047,7 @@ impl Sim {
             }
             let e = self.entities[idx].clone();
             let owner = e.owner;
-            if owner >= self.chars.len() {
+            if owner >= self.chars.len() || self.chars[owner].hitpause > 0 {
                 continue;
             }
             let mut ch = CharState {
