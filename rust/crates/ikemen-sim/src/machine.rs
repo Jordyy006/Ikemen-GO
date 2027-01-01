@@ -2143,6 +2143,43 @@ impl Sim {
     }
 }
 
+#[cfg(test)]
+mod input_runtime_tests {
+    use super::*;
+
+    fn sim_with_cns(text: &str) -> Sim {
+        let cns = CnsFile::parse(text).unwrap();
+        let table = StateTable::from_cns(&cns).unwrap();
+        let mut sim = Sim::new(StateTable::default());
+        sim.add_char_with(CharState::default(), table, AnimationTable::default());
+        sim
+    }
+
+    #[test]
+    fn common_state_persistent_is_tracked_separately_from_current_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef -2]\n[State -2, count]\ntype = VarAdd\nv = 0\nvalue = 1\npersistent = 2\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n",
+        );
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 1);
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 1);
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 2);
+    }
+
+    #[test]
+    fn forward_input_enters_the_character_walk_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 20]\ntype = S\nphysics = S\n[State 20, walk]\ntype = VelSet\nx = 3\ntrigger1 = command = \"holdfwd\"\n",
+        );
+        sim.chars[0].commands.push("holdfwd".into());
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 20);
+        assert!(sim.chars[0].pos[0] > 0.0);
+    }
+}
+
 /// Applies a `Target*` controller: triggers are already checked. Targets are
 /// stored as indices into `chars`; `id` filters by 1-based player number.
 fn run_target_controller(
