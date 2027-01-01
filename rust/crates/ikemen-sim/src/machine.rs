@@ -1571,11 +1571,15 @@ impl Sim {
             .or_default()
             .resize(state.controllers.len(), 0);
         for (index, ctrl) in state.controllers.iter().enumerate() {
-            let counter = &mut self.chars[i].common_state_ps.get_mut(&common_no).unwrap()[index];
-            if *counter != i32::MAX {
-                *counter = counter.saturating_sub(1);
-            }
-            if *counter > 0 {
+            let ready = {
+                let counters = self.chars[i].common_state_ps.get_mut(&common_no).unwrap();
+                let counter = &mut counters[index];
+                if *counter != i32::MAX {
+                    *counter = (*counter).saturating_sub(1);
+                }
+                *counter <= 0
+            };
+            if !ready {
                 continue;
             }
             let enemy = if i == 0 {
@@ -1586,7 +1590,7 @@ impl Sim {
             if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
                 continue;
             }
-            *self.chars[i].common_state_ps.get_mut(&common_no).unwrap().get_mut(index).unwrap() =
+            self.chars[i].common_state_ps.get_mut(&common_no).unwrap()[index] =
                 if ctrl.persistent == 0 { i32::MAX } else { ctrl.persistent };
             let result = if ctrl.name.starts_with("target") {
                 run_target_controller(ctrl, &mut self.chars, i)
