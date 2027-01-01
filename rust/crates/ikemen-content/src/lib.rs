@@ -150,6 +150,8 @@ pub struct CharDef {
     pub localcoord: [i32; 2],
     pub cmd: Vec<String>,
     pub cns: Vec<String>,
+    /// State file loaded after the command file, matching Go's compiler order.
+    pub stcommon: Vec<String>,
     pub sff: Option<String>,
     pub air: Vec<String>,
     pub snd: Option<String>,
@@ -164,6 +166,7 @@ impl Default for CharDef {
             localcoord: [320, 240],
             cmd: Vec::new(),
             cns: Vec::new(),
+            stcommon: Vec::new(),
             sff: None,
             air: Vec::new(),
             snd: None,
@@ -190,10 +193,8 @@ impl CharDef {
         }
         if let Some(files) = doc.section("files") {
             def.cmd = list(files.get("cmd").unwrap_or(""));
-            // Same keys as the Go engine. Later files override earlier ones:
-            // common states first, then `cns`, then `st`, `st0`..`st9`.
-            // Go's load order: character states (`cns`, `st`, `st0`..`st9`),
-            // then `stcommon` (common1.cns), then `Common.States`.
+            // Go compiles character state files first, then states embedded
+            // in the command file, then stcommon, and finally Common.States.
             let keys = ["cns", "st"].map(String::from);
             for key in keys.into_iter().chain((0..10).map(|n| format!("st{n}"))) {
                 for file in list(files.get(&key).unwrap_or("")) {
@@ -201,10 +202,7 @@ impl CharDef {
                     def.cns.push(file);
                 }
             }
-            for file in list(files.get("stcommon").unwrap_or("")) {
-                def.cns.retain(|f| f != &file);
-                def.cns.push(file);
-            }
+            def.stcommon = list(files.get("stcommon").unwrap_or(""));
             def.sff = first(
                 files
                     .get("sprite")
@@ -308,6 +306,54 @@ impl LoadedChar {
                 eprintln!("ZSS {}: {w}", path.display());
             }
         }
+        // Go compiles state sections embedded in each command file after
+        // character CNS/ST files and before stcommon. Command sections are
+        // ignored by the CNS parser; only StateDef/State sections are retained.
+        for file in &def.cmd {
+            let path = resolve(file);
+            if !path.exists() {
+                continue;
+            }
+            let content = read_text(&path)?;
+            if file.to_ascii_lowercase().ends_with(".zss") {
+                let start = zss.warnings.len();
+                let part = zss
+                    .compile_file(&content, &constants)
+                    .map_err(|e| ContentError::Cns(format!("{}: {e}", path.display())))?;
+                cns.states.extend(part.states);
+                for warning in &zss.warnings[start..] {
+                    eprintln!("ZSS {}: {warning}", path.display());
+                }
+            } else {
+                let part = CnsFile::parse(&content)
+                    .map_err(|e| ContentError::Cns(format!("{}: {e:?}", path.display())))?;
+                cns.states.extend(part.states);
+            }
+        }
+
+        // stcommon is compiled after command-file states, matching Go.
+        for file in &def.stcommon {
+            let path = resolve(file);
+            if !path.exists() {
+                continue;
+            }
+            let content = read_text(&path)?;
+            if file.to_ascii_lowercase().ends_with(".zss") {
+                let start = zss.warnings.len();
+                let part = zss
+                    .compile_file(&content, &constants)
+                    .map_err(|e| ContentError::Cns(format!("{}: {e}", path.display())))?;
+                cns.states.extend(part.states);
+                for warning in &zss.warnings[start..] {
+                    eprintln!("ZSS {}: {warning}", path.display());
+                }
+            } else {
+                let part = CnsFile::parse(&content)
+                    .map_err(|e| ContentError::Cns(format!("{}: {e:?}", path.display())))?;
+                cns.states.extend(part.states);
+            }
+        }
+
         // `[Common] States` are compiled last, as in `charCompile` (compiler.go).
         for path in &common_states {
             let Ok(content) = read_text(path) else {
