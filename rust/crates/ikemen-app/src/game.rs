@@ -359,14 +359,20 @@ Clsn2: 1
         )
         .unwrap();
         fs::write(dir.join("fight.def"), "[Files]\n").unwrap();
+        fs::create_dir_all(dir.join("data")).unwrap();
+        fs::write(dir.join("data/common.const"), "").unwrap();
+        fs::create_dir_all(dir.join("data/stages")).unwrap();
         fs::write(
             dir.join("select.def"),
-            "[Characters]\nchars/p1.def\nchars/p2.def\n[ExtraStages]\nstages/test.def\n",
+            format!(
+                "[Characters]\n{}\n{}\n[ExtraStages]\nstages/test\n",
+                p1.replace('\\\\', "/"),
+                p2.replace('\\\\', "/")
+            ),
         )
         .unwrap();
-        fs::create_dir_all(dir.join("stages")).unwrap();
         fs::write(
-            dir.join("stages/test.def"),
+            dir.join("data/stages/test.def"),
             "[StageInfo]\nname = Screenpack Test\n",
         )
         .unwrap();
