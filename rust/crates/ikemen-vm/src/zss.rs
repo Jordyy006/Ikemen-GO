@@ -336,7 +336,9 @@ impl<'a> Parser<'a> {
             params.insert(&key.to_ascii_lowercase(), join_tokens(&value));
         }
         self.warnings.append(&mut p.warnings);
-        let number = resolve_state_number(&join_tokens(&number_toks), constants);
+        let number = resolve_state_number(&join_tokens(&number_toks), constants).map_err(
+            |message| ZssError::Syntax { line, message },
+        )?;
         // Parse the block body.
         let stmts = self.parse_stmts(false)?;
         Ok(Item::State {
@@ -671,22 +673,30 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn resolve_state_number(src: &str, constants: &BTreeMap<String, f32>) -> i32 {
-    // `join_tokens` inserts spaces between tokens (`const ( StateFoo )`), so
-    // compact before matching `const(...)` or `+1`.
+fn resolve_state_number(
+    src: &str,
+    constants: &BTreeMap<String, f32>,
+) -> Result<i32, String> {
+    // `join_tokens` inserts spaces between tokens, so compact before matching.
     let compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
     let lower = compact.to_ascii_lowercase();
     // StateDef +1 is the special internal state -10 in Go's scanStateDef.
     if lower == "+1" {
-        return -10;
+        return Ok(-10);
     }
     if let Some(inner) = lower
         .strip_prefix("const(")
         .and_then(|v| v.strip_suffix(')'))
     {
-        return constants.get(inner).copied().unwrap_or(0.0) as i32;
+        return constants
+            .get(inner)
+            .copied()
+            .map(|value| value as i32)
+            .ok_or_else(|| format!("unknown StateDef constant '{}'", inner));
     }
-    compact.parse().unwrap_or(0)
+    compact
+        .parse()
+        .map_err(|_| format!("invalid StateDef number '{}'", src))
 }
 
 fn and_expr(a: Expr, b: Expr) -> Expr {
@@ -1225,4 +1235,13 @@ mod tests {
 
         assert_eq!(file.states[0].controllers[0].persistent, 2);
     }
-}
+
+ 
+    #[test]
+    fn unknown_statedef_constant_is_an_error() {
+        let mut compiler = ZssCompiler::new();
+        let error = compiler
+            .compile_file("[StateDef const(MISSING)]\\nnull {}\\n", &BTreeMap::new())
+            .expect_err("unknown StateDef constants must not become state 0");
+        assert!(error.to_string().contains("unknown StateDef constant"));
+    }}
