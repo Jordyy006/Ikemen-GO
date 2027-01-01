@@ -634,20 +634,29 @@ impl Stage {
         let text = read_text(def_path)?;
         let dir = def_path.parent().unwrap_or_else(|| Path::new("."));
         let doc = IniDocument::parse(&text);
-        let info = doc.section("stageinfo");
+        let info = doc.section("info");
+        let stageinfo = doc.section("stageinfo");
         let bgdef = doc.section("bgdef");
-        let name = unquote(info.and_then(|s| s.get("name")).unwrap_or(""));
-        let author = unquote(info.and_then(|s| s.get("author")).unwrap_or(""));
+        let name = info
+            .and_then(|section| section.get("displayname").or_else(|| section.get("name")))
+            .or_else(|| stageinfo.and_then(|section| section.get("name")))
+            .map(unquote)
+            .unwrap_or_else(|| {
+                def_path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("")
+                    .to_string()
+            });
+        let author = info
+            .and_then(|section| section.get("author"))
+            .or_else(|| stageinfo.and_then(|section| section.get("author")))
+            .map(unquote)
+            .unwrap_or_default();
         let spr_name = bgdef
-            .and_then(|s| s.get("spr"))
-            .or_else(|| info.and_then(|s| s.get("spr")))
+            .and_then(|section| section.get("spr"))
             .map(unquote)
-            .filter(|s| !s.is_empty());
-        let bg_name = bgdef
-            .and_then(|s| s.get("bg"))
-            .or_else(|| info.and_then(|s| s.get("bg")))
-            .map(unquote)
-            .filter(|s| !s.is_empty());
+            .filter(|name| !name.is_empty());
 
         let data_dir = find_data_dir(dir);
         let resolve_stage_file =
@@ -660,11 +669,9 @@ impl Stage {
             None => None,
         };
 
-        let layers_text = match bg_name {
-            Some(name) => read_text(&resolve_stage_file(&name))?,
-            None => text,
-        };
-        let layers_doc = IniDocument::parse(&layers_text);
+        // Stage backgrounds are declared inline as [BG ...] sections. The
+        // [BGDef] section points to the sprite archive, not another .def file.
+        let layers_doc = IniDocument::parse(&text);
         let mut layers = Vec::new();
         for block in &layers_doc.blocks {
             if !block.name.starts_with("bg ") {
