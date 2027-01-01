@@ -93,6 +93,24 @@ pub struct HitDefRun {
     pub attr: String,
 }
 
+/// One active HitBy / NotHitBy slot. The eight slots are shared by both
+/// controllers, matching the engine's per-character slot table.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HitBySlot {
+    /// Attack attribute expression, for example "S, NA". None means no
+    /// attribute constraint was supplied.
+    pub attr: Option<String>,
+    /// Remaining ticks; 0 is inactive and a negative value is indefinite.
+    pub time: i32,
+    pub not: bool,
+    /// 0-based player number constraint.
+    pub player_no: Option<usize>,
+    /// Engine player ID constraint (distinct from player number).
+    pub player_id: Option<i32>,
+    /// Stacked slots use OR between themselves; non-stacked slots use AND.
+    pub stack: bool,
+}
+
 /// Kind of spawned entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityKind {
@@ -138,8 +156,6 @@ pub struct CharExt {
     pub spawns: Vec<String>,
     pub map: std::collections::BTreeMap<String, i32>,
     pub destroy: bool,
-    pub hit_by: Vec<String>,
-    pub not_hit_by: Vec<String>,
     pub bind_to: Option<i32>,
     /// Names recorded for controllers with no simulated subsystem yet.
     pub custom: Vec<String>,
@@ -165,6 +181,9 @@ pub struct CharState {
     pub pos: [f32; 2],
     pub vel: [f32; 2],
     pub facing: f32,
+    /// Engine player ID. Root players are assigned their simulation index
+    /// when added unless a caller supplies an explicit ID.
+    pub player_id: Option<i32>,
     /// `AnimTime`: elapsed minus total duration (0 when the action ends).
     pub anim_remaining: i32,
     pub life: i32,
@@ -203,6 +222,8 @@ pub struct CharState {
     pub hitstun: i32,
     /// Remaining hitpause ticks: the character is frozen while > 0.
     pub hitpause: i32,
+    /// Shared eight-slot HitBy / NotHitBy table.
+    pub hit_by: [HitBySlot; 8],
     /// Blocking flag derived from the player's facing-relative back input.
     pub guarding: bool,
     /// `sprPriority`.
@@ -268,6 +289,7 @@ impl Default for CharState {
             pos: [0.0, 0.0],
             vel: [0.0, 0.0],
             facing: 1.0,
+            player_id: None,
             anim_remaining: 0,
             life: 0,
             power: 0,
@@ -289,6 +311,7 @@ impl Default for CharState {
             hitdef: None,
             hitstun: 0,
             hitpause: 0,
+            hit_by: std::array::from_fn(|_| HitBySlot::default()),
             guarding: false,
             spr_priority: 0,
             red_life: 0,
@@ -430,6 +453,13 @@ impl GameState {
             bytes.extend_from_slice(&c.vel[0].to_bits().to_le_bytes());
             bytes.extend_from_slice(&c.vel[1].to_bits().to_le_bytes());
             bytes.extend_from_slice(&c.facing.to_bits().to_le_bytes());
+            match c.player_id {
+                Some(id) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&id.to_le_bytes());
+                }
+                None => bytes.push(0),
+            }
             bytes.extend_from_slice(&c.life.to_le_bytes());
             bytes.extend_from_slice(&c.power.to_le_bytes());
             bytes.extend_from_slice(&c.anim_no.to_le_bytes());
@@ -485,6 +515,33 @@ impl GameState {
             }
             bytes.extend_from_slice(&c.hitstun.to_le_bytes());
             bytes.extend_from_slice(&c.hitpause.to_le_bytes());
+            for slot in &c.hit_by {
+                bytes.extend_from_slice(&slot.time.to_le_bytes());
+                bytes.push(u8::from(slot.not));
+                bytes.push(u8::from(slot.stack));
+                match slot.attr.as_deref() {
+                    Some(attr) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&(attr.len() as u32).to_le_bytes());
+                        bytes.extend_from_slice(attr.as_bytes());
+                    }
+                    None => bytes.push(0),
+                }
+                match slot.player_no {
+                    Some(player_no) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&(player_no as u32).to_le_bytes());
+                    }
+                    None => bytes.push(0),
+                }
+                match slot.player_id {
+                    Some(player_id) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&player_id.to_le_bytes());
+                    }
+                    None => bytes.push(0),
+                }
+            }
             bytes.push(u8::from(c.guarding));
             for v in [
                 c.spr_priority,

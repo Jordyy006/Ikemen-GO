@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use ikemen_air::{frame_at, frame_index_at, AnimFrame, AnimationTable};
-use ikemen_state::{CharState, Entity, EntityKind, GameState, HitDefRun, RoundState};
+use ikemen_state::{CharState, Entity, EntityKind, GameState, HitBySlot, HitDefRun, RoundState};
 use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, MoveType, Physics, StateDef, StateType};
 use thiserror::Error;
@@ -236,6 +236,7 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         "posset" | "posadd" => &["x", "y"],
         "lifeadd" | "poweradd" | "ctrlset" => &["value"],
         "hitdef" => &["damage", "hittime"],
+        "hitby" | "nothitby" => &["time", "playerno", "playerid", "slot", "stack"],
         "changeanim" | "changeanim2" | "lifeset" | "powerset" => &["value"],
         "varrangeset" => &["value", "fvalue", "first", "last"],
         "gravity" | "turn" | "null" | "depth" | "hitfallvel" | "movehitreset" | "statetypeset" => {
@@ -959,15 +960,42 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                 .unwrap_or(0);
             Ok(ExecResult::Executed)
         }
-        "hitby" => {
-            if let Some(v) = first_raw(ctrl, &["value"]) {
-                ch.ext.hit_by.push(v.clone());
-            }
-            Ok(ExecResult::Executed)
-        }
-        "nothitby" => {
-            if let Some(v) = first_raw(ctrl, &["value"]) {
-                ch.ext.not_hit_by.push(v.clone());
+        "hitby" | "nothitby" => {
+            let legacy_value = ctrl.raw_params.get("value");
+            let legacy_value2 = ctrl.raw_params.get("value2");
+            let (slot_index, attr_raw) = if let Some(value) = legacy_value {
+                (Some(0usize), Some(value.as_str()))
+            } else if let Some(value2) = legacy_value2 {
+                (Some(1usize), Some(value2.as_str()))
+            } else {
+                let index = param_i32(ctrl, "slot", ch)?
+                    .map(|value| value.max(0) as usize)
+                    .map(|value| if value >= 8 { 0 } else { value });
+                (index, ctrl.raw_params.get("attr").map(String::as_str))
+            };
+
+            let time = param_i32(ctrl, "time", ch)?.unwrap_or(1);
+            let player_no = param_i32(ctrl, "playerno", ch)?
+                .filter(|value| *value > 0)
+                .and_then(|value| usize::try_from(value - 1).ok());
+            let player_id = param_i32(ctrl, "playerid", ch)?.filter(|value| *value >= 0);
+            let stack = param_i32(ctrl, "stack", ch)?.unwrap_or(0) != 0;
+            let attr = attr_raw
+                .map(|value| value.trim().trim_matches('"').to_ascii_uppercase())
+                .filter(|value| !value.is_empty());
+
+            // The original controller requires at least one filter parameter.
+            if attr.is_some() || player_no.is_some() || player_id.is_some() {
+                if let Some(index) = slot_index {
+                    ch.hit_by[index] = HitBySlot {
+                        attr,
+                        time,
+                        not: ctrl.name == "nothitby",
+                        player_no,
+                        player_id,
+                        stack,
+                    };
+                }
             }
             Ok(ExecResult::Executed)
         }
@@ -1211,6 +1239,116 @@ fn flag_allows(flag: &str, st: StateType) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct HitAttrMask {
+    state: u8,
+    attack: u16,
+}
+
+/// Parses the SCA + attack portions of a CNS HitDef/HitBy attr.
+fn parse_hit_attr(raw: &str) -> HitAttrMask {
+    let mut mask = HitAttrMask::default();
+    let mut parts = raw.split(',');
+    if let Some(states) = parts.next() {
+        for state in states.trim().chars().map(|c| c.to_ascii_uppercase()) {
+            mask.state |= match state {
+                'S' => 1,
+                'C' => 2,
+                'A' => 4,
+                _ => 0,
+            };
+        }
+    }
+    for token in parts {
+        let bit = match token.trim().to_ascii_uppercase().as_str() {
+            "NA" => 1 << 0,
+            "NT" => 1 << 1,
+            "NP" => 1 << 2,
+            "SA" => 1 << 3,
+            "ST" => 1 << 4,
+            "SP" => 1 << 5,
+            "HA" => 1 << 6,
+            "HT" => 1 << 7,
+            "HP" => 1 << 8,
+            "AA" => 1 << 9,
+            "AT" => 1 << 10,
+            "AP" => 1 << 11,
+            "N" => (1 << 0) | (1 << 1) | (1 << 2),
+            "S" => (1 << 3) | (1 << 4) | (1 << 5),
+            "H" | "A" => (1 << 6) | (1 << 7) | (1 << 8),
+            _ => 0,
+        };
+        mask.attack |= bit;
+    }
+    mask
+}
+
+/// Mirrors Char.checkHitBySlot / checkHitByAllSlots in replay-v100.
+/// Attribute matching deliberately treats SCA and attack type separately.
+fn hit_by_slot_allows(
+    slot: &HitBySlot,
+    attack: HitAttrMask,
+    attacker_player_no: usize,
+    attacker_player_id: Option<i32>,
+) -> bool {
+    let (attr_check, state_match, attack_match) = match slot.attr.as_deref() {
+        Some(attr) => {
+            let allowed = parse_hit_attr(attr);
+            (
+                true,
+                allowed.state & attack.state != 0,
+                allowed.attack & attack.attack != 0,
+            )
+        }
+        None => (false, false, false),
+    };
+    let player_no_check = slot.player_no.is_some();
+    let player_no_match = slot.player_no == Some(attacker_player_no);
+    let player_id_check = slot.player_id.is_some();
+    let player_id_match = slot.player_id.is_some() && slot.player_id == attacker_player_id;
+
+    if slot.not {
+        let any_match = (attr_check && (state_match || attack_match))
+            || (player_no_check && player_no_match)
+            || (player_id_check && player_id_match);
+        !any_match
+    } else {
+        (!attr_check || (state_match && attack_match))
+            && (!player_no_check || player_no_match)
+            && (!player_id_check || player_id_match)
+    }
+}
+
+/// Returns whether an attack is allowed by all active defensive slots.
+/// Non-stacked slots combine with AND; stacked slots combine with OR.
+fn hit_by_allows(
+    slots: &[HitBySlot],
+    attack_attr: &str,
+    attacker_player_no: usize,
+    attacker_player_id: Option<i32>,
+) -> bool {
+    let attack = parse_hit_attr(attack_attr);
+    let mut has_stack_slot = false;
+    let mut stack_hit = false;
+    let mut non_stack_hit = true;
+
+    for slot in slots.iter().filter(|slot| slot.time != 0) {
+        let allows = hit_by_slot_allows(slot, attack, attacker_player_no, attacker_player_id);
+        if slot.stack {
+            has_stack_slot = true;
+            stack_hit |= allows;
+        } else {
+            non_stack_hit &= allows;
+        }
+    }
+
+    if has_stack_slot {
+        stack_hit && non_stack_hit
+    } else {
+        non_stack_hit
+    }
+}
+
 fn boxes_overlap(a: &[[f32; 4]], b: &[[f32; 4]]) -> bool {
     a.iter().any(|ra| {
         b.iter()
@@ -1305,6 +1443,9 @@ impl Sim {
         self.char_tables.push(None);
         self.char_anims.push(None);
         let idx = self.chars.len() - 1;
+        if self.chars[idx].player_id.is_none() {
+            self.chars[idx].player_id = Some(idx as i32);
+        }
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
         idx
@@ -1323,6 +1464,9 @@ impl Sim {
         self.char_tables.push(Some(table));
         self.char_anims.push(Some(anims));
         let idx = self.chars.len() - 1;
+        if self.chars[idx].player_id.is_none() {
+            self.chars[idx].player_id = Some(idx as i32);
+        }
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
         idx
@@ -1355,6 +1499,9 @@ impl Sim {
             ch.hitdef = None;
             ch.hitstun = 0;
             ch.hitpause = 0;
+            for slot in &mut ch.hit_by {
+                *slot = HitBySlot::default();
+            }
             ch.pending_state = None;
             ch.common_state_ps.clear();
             ch.guarding = false;
@@ -1455,17 +1602,34 @@ impl Sim {
         }
         self.apply_physics();
         self.push_and_clamp();
-        for (i, was_hitpaused) in hitpaused_this_tick.into_iter().enumerate() {
+        for (i, was_hitpaused) in hitpaused_this_tick.iter().copied().enumerate() {
             if was_hitpaused {
                 self.chars[i].hitpause = self.chars[i].hitpause.saturating_sub(1);
             }
         }
         self.resolve_hits();
         self.resolve_projectiles();
+        self.tick_hit_by_timers(&hitpaused_this_tick);
         self.update_camera();
         self.update_round();
         self.frame += 1;
         Ok(())
+    }
+
+    fn tick_hit_by_timers(&mut self, hitpaused_this_tick: &[bool]) {
+        for (index, ch) in self.chars.iter_mut().enumerate() {
+            if hitpaused_this_tick.get(index).copied().unwrap_or(false) || ch.hitpause > 0 {
+                continue;
+            }
+            for slot in &mut ch.hit_by {
+                if slot.time > 0 {
+                    slot.time -= 1;
+                    if slot.time == 0 {
+                        *slot = HitBySlot::default();
+                    }
+                }
+            }
+        }
     }
 
     /// Rollback snapshot of the mutable simulation state (frame + chars).
@@ -2230,6 +2394,12 @@ impl Sim {
                 if !flag_allows(&hd.hitflag, def_type) {
                     continue;
                 }
+                // HitBy / NotHitBy checks precede target registration and
+                // consuming the active HitDef, so an invulnerable defender
+                // does not waste the attack.
+                if !hit_by_allows(&self.chars[d].hit_by, &hd.attr, a, self.chars[a].player_id) {
+                    continue;
+                }
                 let facing = self.chars[a].facing;
                 if let Some(h) = self.chars[a].hitdef.as_mut() {
                     h.already_hit = true;
@@ -2464,6 +2634,100 @@ mod input_runtime_tests {
         sim.tick_hitpause_char(0).unwrap();
         assert_eq!(sim.chars[0].state.no, 200);
         assert_eq!(sim.chars[0].state.ps, vec![i32::MAX, 2]);
+    }
+
+    #[test]
+    fn hit_by_attr_matches_state_and_attack_components_independently() {
+        let slot = HitBySlot {
+            attr: Some("S, NA".into()),
+            time: -1,
+            ..HitBySlot::default()
+        };
+        let slots = [slot, HitBySlot::default()];
+        assert!(hit_by_allows(&slots, "S, NA", 0, Some(10)));
+        assert!(!hit_by_allows(&slots, "C, NA", 0, Some(10)));
+        assert!(!hit_by_allows(&slots, "S, SA", 0, Some(10)));
+    }
+
+    #[test]
+    fn not_hit_by_blocks_when_either_attr_component_matches() {
+        let slot = HitBySlot {
+            attr: Some("S, NA".into()),
+            time: -1,
+            not: true,
+            ..HitBySlot::default()
+        };
+        let slots = [slot, HitBySlot::default()];
+        assert!(!hit_by_allows(&slots, "S, SA", 0, Some(10)));
+        assert!(!hit_by_allows(&slots, "C, NA", 0, Some(10)));
+        assert!(hit_by_allows(&slots, "C, SA", 0, Some(10)));
+    }
+
+    #[test]
+    fn hit_by_stack_slots_use_or_while_regular_slots_use_and() {
+        let first = HitBySlot {
+            attr: Some("S, NA".into()),
+            time: -1,
+            ..HitBySlot::default()
+        };
+        let second = HitBySlot {
+            attr: Some("C, SA".into()),
+            time: -1,
+            ..HitBySlot::default()
+        };
+        let regular = [first.clone(), second.clone()];
+        assert!(!hit_by_allows(&regular, "S, NA", 0, Some(10)));
+
+        let stacked = [
+            HitBySlot {
+                stack: true,
+                ..first
+            },
+            HitBySlot {
+                stack: true,
+                ..second
+            },
+        ];
+        assert!(hit_by_allows(&stacked, "S, NA", 0, Some(10)));
+        assert!(!hit_by_allows(&stacked, "A, HA", 0, Some(10)));
+    }
+
+    #[test]
+    fn hit_by_player_filters_and_duration_follow_controller_parameters() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\n[State 0, player-specific HitBy]\ntype = HitBy\nattr = S, NA\nslot = 2\ntime = 4\nplayerno = 2\nplayerid = 77\nstack = 1\npersistent = 0\ntrigger1 = 1\n",
+        );
+        sim.chars[0].player_id = Some(12);
+        sim.chars[0].life = 1000;
+        sim.tick().unwrap();
+
+        let slot = &sim.chars[0].hit_by[2];
+        assert_eq!(slot.time, 3);
+        assert_eq!(slot.attr.as_deref(), Some("S, NA"));
+        assert_eq!(slot.player_no, Some(1));
+        assert_eq!(slot.player_id, Some(77));
+        assert!(slot.stack);
+    }
+
+    #[test]
+    fn hit_by_timer_freezes_during_hitpause_and_expires_afterward() {
+        let mut sim = sim_with_cns("[Statedef 0]\ntype = S\nphysics = S\n");
+        sim.chars[0].life = 1000;
+        sim.chars[0].hit_by[0] = HitBySlot {
+            attr: Some("S, NA".into()),
+            time: 2,
+            ..HitBySlot::default()
+        };
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].hit_by[0].time, 1);
+
+        sim.chars[0].hitpause = 1;
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].hit_by[0].time, 1);
+
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].hit_by[0].time, 0);
+        assert_eq!(sim.chars[0].hit_by[0].attr, None);
     }
 
     #[test]
