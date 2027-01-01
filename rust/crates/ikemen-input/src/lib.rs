@@ -13,6 +13,7 @@ pub struct CommandDef {
     /// Normalized command tokens, e.g. `["D", "DF", "F", "a"]`.
     pub tokens: Vec<String>,
     pub time: i32,
+    pub step_time: i32,
     pub buffer_time: i32,
 }
 
