@@ -152,7 +152,6 @@ impl Game {
                 ch.pos = position;
                 ch.vel = [0.0, 0.0];
                 ch.facing = facing;
-                ch.ctrl = true;
             }
         }
         // Each fighter owns an independent command list and input history.
