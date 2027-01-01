@@ -130,7 +130,7 @@ mod common_cmd_tests {
         let root = Path::new("game");
         let data = root.join("data");
         let paths = common_cmd_paths_from_text(
-            "[Common]\\nCmd2 = data/extra.cmd\\nCmd = data/common.cmd\\n",
+            "[Common]\nCmd2 = data/extra.cmd\nCmd = data/common.cmd\n",
             root,
             &data,
         );
@@ -957,7 +957,7 @@ mod real_def_tests {
         let character_dir = root.join("chars/kfm");
         fs::create_dir_all(&character_dir).unwrap();
         fs::create_dir_all(root.join("data")).unwrap();
-        fs::write(root.join("data/common1.cns"), "[Statedef 0]\\n").unwrap();
+        fs::write(root.join("data/common1.cns"), "[Statedef 0]\n").unwrap();
 
         assert_eq!(find_data_dir(&character_dir), root.join("data"));
         let _ = fs::remove_dir_all(&root);
