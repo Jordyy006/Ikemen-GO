@@ -106,13 +106,20 @@ pub enum EntityKind {
 pub struct Entity {
     pub kind: EntityKind,
     pub owner: usize,
+    /// `id` parameter (ModifyExplod / RemoveExplod matching).
+    pub id: i32,
     pub anim_no: i32,
+    /// Animation played when a projectile hits (`projhitanim`, 0 = none).
+    pub hit_anim: i32,
     pub pos: [f32; 2],
     pub vel: [f32; 2],
     pub anim_time: i32,
     /// Remaining ticks, `-1` = forever.
     pub life: i32,
     pub damage: i32,
+    /// Helper state number and elapsed ticks.
+    pub state_no: i32,
+    pub state_time: i32,
 }
 
 /// Extra per-character state for controllers whose subsystem is not simulated
@@ -235,6 +242,10 @@ pub struct CharState {
     pub pal_remap: Option<(i32, i32)>,
     /// Auxiliary controller state.
     pub ext: CharExt,
+    /// Owned entity counts (`numexplod` / `numhelper` / `numproj`).
+    pub num_explod: i32,
+    pub num_helper: i32,
+    pub num_proj: i32,
 }
 
 impl Default for CharState {
@@ -287,6 +298,9 @@ impl Default for CharState {
             trans: 0,
             pal_remap: None,
             ext: CharExt::default(),
+            num_explod: 0,
+            num_helper: 0,
+            num_proj: 0,
         }
     }
 }
@@ -516,6 +530,9 @@ impl GameState {
                 None => bytes.push(0),
             }
             bytes.extend_from_slice(format!("{:?}", c.ext).as_bytes());
+            for v in [c.num_explod, c.num_helper, c.num_proj] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
         }
         bytes.extend_from_slice(&(self.entities.len() as u32).to_le_bytes());
         for e in &self.entities {
@@ -526,13 +543,17 @@ impl GameState {
             };
             bytes.push(kind);
             bytes.extend_from_slice(&(e.owner as u32).to_le_bytes());
+            bytes.extend_from_slice(&e.id.to_le_bytes());
             bytes.extend_from_slice(&e.anim_no.to_le_bytes());
+            bytes.extend_from_slice(&e.hit_anim.to_le_bytes());
             for v in [e.pos[0], e.pos[1], e.vel[0], e.vel[1]] {
                 bytes.extend_from_slice(&v.to_bits().to_le_bytes());
             }
             bytes.extend_from_slice(&e.anim_time.to_le_bytes());
             bytes.extend_from_slice(&e.life.to_le_bytes());
             bytes.extend_from_slice(&e.damage.to_le_bytes());
+            bytes.extend_from_slice(&e.state_no.to_le_bytes());
+            bytes.extend_from_slice(&e.state_time.to_le_bytes());
         }
         fnv1a32(&bytes)
     }

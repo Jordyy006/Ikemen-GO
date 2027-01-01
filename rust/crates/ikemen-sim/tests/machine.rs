@@ -1163,6 +1163,109 @@ trigger1 = time = 0
 }
 
 #[test]
+fn helper_runs_its_state_machine() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, h]
+type = Helper
+state = 10
+pos = 0, 0
+trigger1 = time = 0
+
+[Statedef 10]
+anim = 5
+[State 10, go]
+type = ChangeState
+value = 11
+trigger1 = time = 2
+
+[Statedef 11]
+anim = 6
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.entities.len(), 1);
+    assert_eq!(sim.entities[0].kind, ikemen_state::EntityKind::Helper);
+    assert_eq!(sim.entities[0].state_no, 10);
+    assert_eq!(sim.entities[0].anim_no, 5);
+
+    sim.tick().unwrap();
+    sim.tick().unwrap();
+    assert_eq!(sim.entities[0].state_no, 11);
+
+    sim.tick().unwrap();
+    assert_eq!(sim.entities[0].anim_no, 6);
+}
+
+#[test]
+fn numexplod_trigger_sees_spawned_entities() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, e]
+type = Explod
+anim = 7
+trigger1 = time = 0
+[State 1, t]
+type = VarSet
+v = 0
+value = 1
+trigger1 = numexplod > 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut ch = CharState::default();
+    ch.state.no = 1;
+    let idx = sim.add_char(ch);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[idx].vars[0], 0);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[idx].vars[0], 1);
+}
+
+#[test]
+fn projectile_hit_anim_is_played_on_hit() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, proj]
+type = Projectile
+projanim = 200
+projhitanim = 200
+pos = 0, -20
+vel = 0, 0
+damage = 25
+projremovetime = 50
+trigger1 = time = 0
+";
+    let table = compiled(cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+    let mut sim = Sim::new(table);
+    sim.anims = anims;
+    let mut a = CharState::default();
+    a.state.no = 1;
+    sim.add_char(a);
+    let b = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let ib = sim.add_char(b);
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[ib].life, 75);
+    // The projectile survives as the hit animation (damage cleared).
+    assert_eq!(sim.entities.len(), 1);
+    assert_eq!(sim.entities[0].anim_no, 200);
+    assert_eq!(sim.entities[0].damage, 0);
+}
+
+#[test]
 fn extra_controllers_apply_expected_math() {
     let cns = "\
 [Statedef 1]
@@ -1292,7 +1395,7 @@ fn review_char(facing: f32, life: i32) -> CharState {
 #[test]
 fn unported_triggers_are_false_and_reported() {
     let mut sim = review_sim(
-        "[State 0, a]\ntype = LifeAdd\nvalue = 1\ntrigger1 = numexplod > 0\ntrigger2 = statetype = S\ntrigger2 = time = [0, 1]\n",
+        "[State 0, a]\ntype = LifeAdd\nvalue = 1\ntrigger1 = numtext > 0\ntrigger2 = statetype = S\ntrigger2 = time = [0, 1]\n",
     );
     sim.add_char(review_char(1.0, 100));
     for _ in 0..3 {

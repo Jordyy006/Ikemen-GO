@@ -977,12 +977,16 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             ch.ext.spawn_queue.push(Entity {
                 kind,
                 owner: 0,
+                id: raw_i32(ctrl, "id").unwrap_or(0),
                 anim_no: anim,
+                hit_anim: raw_i32(ctrl, "projhitanim").unwrap_or(0),
                 pos,
                 vel,
                 anim_time: 0,
                 life,
                 damage,
+                state_no: raw_i32(ctrl, "state").unwrap_or(0),
+                state_time: 0,
             });
             ch.ext.spawns.push(ctrl.name.clone());
             Ok(ExecResult::Executed)
@@ -1266,6 +1270,23 @@ impl Sim {
 
     /// Advances every character by one tick, then physics and hit resolution.
     pub fn tick(&mut self) -> Result<(), EvalError> {
+        // Entity counts for the `numexplod` / `numhelper` / `numproj` triggers.
+        for i in 0..self.chars.len() {
+            let (mut ne, mut nh, mut np) = (0, 0, 0);
+            for e in &self.entities {
+                if e.owner != i {
+                    continue;
+                }
+                match e.kind {
+                    EntityKind::Explod => ne += 1,
+                    EntityKind::Helper => nh += 1,
+                    EntityKind::Projectile => np += 1,
+                }
+            }
+            self.chars[i].num_explod = ne;
+            self.chars[i].num_helper = nh;
+            self.chars[i].num_proj = np;
+        }
         for i in 0..self.chars.len() {
             if self.chars[i].hitpause > 0 {
                 self.chars[i].hitpause -= 1; // frozen this tick
@@ -1280,12 +1301,26 @@ impl Sim {
                 self.entities.push(e);
             }
         }
+        self.tick_helpers();
         for e in &mut self.entities {
+            if e.kind == EntityKind::Helper {
+                continue;
+            }
             e.pos[0] += e.vel[0];
             e.pos[1] += e.vel[1];
             e.anim_time += 1;
             if e.life > 0 {
                 e.life -= 1;
+            }
+            // Ground collision: projectiles disappear, explods stop at y = 0.
+            if e.pos[1] > 0.0 {
+                match e.kind {
+                    EntityKind::Projectile => e.life = 0,
+                    _ => {
+                        e.pos[1] = 0.0;
+                        e.vel[1] = 0.0;
+                    }
+                }
             }
         }
         self.entities.retain(|e| e.life != 0);
@@ -1632,6 +1667,95 @@ impl Sim {
         }
     }
 
+    /// Helpers run a reduced state machine on their owner's state table:
+    /// state `anim`, controllers, `ChangeState` and velocity integration.
+    fn tick_helpers(&mut self) {
+        for idx in 0..self.entities.len() {
+            if self.entities[idx].kind != EntityKind::Helper {
+                continue;
+            }
+            let e = self.entities[idx].clone();
+            let owner = e.owner;
+            if owner >= self.chars.len() {
+                continue;
+            }
+            let mut ch = CharState {
+                pos: e.pos,
+                vel: e.vel,
+                facing: self.chars[owner].facing,
+                gravity: self.chars[owner].gravity,
+                anim_no: e.anim_no,
+                anim_time: e.anim_time,
+                ..CharState::default()
+            };
+            ch.state.no = e.state_no;
+            ch.state.time = e.state_time;
+
+            let def = self
+                .state_table_for(owner)
+                .states
+                .get(&ch.state.no)
+                .map(|s| s.def.clone());
+            if let Some(def) = def {
+                if ch.state.time == 0 {
+                    if let Some(t) = def.state_type {
+                        ch.state.change_state_type(t);
+                    }
+                    if let Some(m) = def.move_type {
+                        ch.state.change_move_type(m);
+                    }
+                    if let Some(expr) = def.anim.clone() {
+                        if let Ok(v) = eval(&expr, &ch) {
+                            ch.anim_no = v.as_i32();
+                            ch.anim_time = 0;
+                        }
+                    }
+                }
+            }
+            let state = self
+                .state_table_for(owner)
+                .states
+                .get(&ch.state.no)
+                .cloned();
+            if let Some(state) = state {
+                for ctrl in &state.controllers {
+                    if ctrl.name.starts_with("target") {
+                        continue;
+                    }
+                    if check_triggers(ctrl, &ch, None, &mut self.warnings) {
+                        let _ = apply(ctrl, &mut ch);
+                        if ch.pending_state.is_some() {
+                            break;
+                        }
+                    }
+                }
+            }
+            let changed = ch.pending_state.is_some();
+            ch.apply_pending_state();
+            if changed {
+                ch.anim_time = 0;
+                ch.state.time = 0;
+            } else {
+                ch.state.time += 1;
+                ch.anim_time += 1;
+            }
+            ch.pos[0] += ch.vel[0];
+            ch.pos[1] += ch.vel[1];
+
+            let ent = &mut self.entities[idx];
+            ent.pos = ch.pos;
+            ent.vel = ch.vel;
+            ent.state_no = ch.state.no;
+            ent.state_time = ch.state.time;
+            ent.anim_no = ch.anim_no;
+            ent.anim_time = ch.anim_time;
+            if ent.life > 0 {
+                ent.life -= 1;
+            }
+        }
+        self.entities.retain(|e| e.life != 0);
+    }
+
     /// Projectile entities hit an opponent whose Clsn2 overlaps the Clsn1 of
     /// the entity's animation frame; the projectile is consumed on hit.
     fn resolve_projectiles(&mut self) {
@@ -1678,7 +1802,15 @@ impl Sim {
                 def.vel = [dir * 2.0, -4.0];
                 def.hitstun = 12;
                 def.hitpause = 3;
-                self.entities[idx].life = 0;
+                if e.hit_anim != 0 {
+                    let ent = &mut self.entities[idx];
+                    ent.anim_no = e.hit_anim;
+                    ent.anim_time = 0;
+                    ent.damage = 0;
+                    ent.life = 12;
+                } else {
+                    self.entities[idx].life = 0;
+                }
                 break;
             }
         }
