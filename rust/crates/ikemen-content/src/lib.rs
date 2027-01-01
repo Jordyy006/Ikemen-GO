@@ -855,7 +855,7 @@ mod screenpack_tests {
         fs::write(dir.join("custom/fight.def"), "[Files]\n").unwrap();
         fs::write(
             dir.join("data/stages/castle.def"),
-            "[StageInfo]\nname = Castle\nauthor = Test\n",
+            "[Info]\nname = Castle\nauthor = Test\n[StageInfo]\nlocalcoord = 640, 480\n[BG 0]\ntype = normal\nspriteno = 1, 0\nstart = 12, 24\ndelta = 0.5, 1\n",
         )
         .unwrap();
 
@@ -871,7 +871,12 @@ mod screenpack_tests {
         assert!(screenpack.character_path(2).is_none());
         assert!(screenpack.character_path(3).is_none());
         assert_eq!(screenpack.stages[0].definition, "stages/castle");
-        assert_eq!(screenpack.load_stage(0).unwrap().name, "Castle");
+        let stage = screenpack.load_stage(0).unwrap();
+        assert_eq!(stage.name, "Castle");
+        assert_eq!(stage.author, "Test");
+        assert_eq!(stage.layers.len(), 1);
+        assert_eq!(stage.layers[0].sprite, Some((1, 0)));
+        assert_eq!(stage.layers[0].start, [12, 24]);
         let _ = fs::remove_dir_all(&dir);
     }
 }
