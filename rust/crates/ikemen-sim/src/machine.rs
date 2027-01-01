@@ -1346,16 +1346,21 @@ impl Sim {
         self.round_winner = None;
         self.round_time = 60 * 60;
         for ch in &mut self.chars {
-            ch.state.no = 0;
-            ch.state.time = 0;
+            ch.state.clear();
             ch.anim_no = 0;
             ch.anim_time = 0;
             ch.hitdef = None;
             ch.hitstun = 0;
             ch.hitpause = 0;
             ch.pending_state = None;
-            ch.state.ps.clear();
             ch.common_state_ps.clear();
+            ch.guarding = false;
+            ch.vel = [0.0, 0.0];
+        }
+        // Re-apply StateDef 0 so its anim, physics, move type and ctrl flag
+        // replace values left behind by the previous round's final state.
+        for i in 0..self.chars.len() {
+            let _ = self.enter_state(i);
         }
     }
 
