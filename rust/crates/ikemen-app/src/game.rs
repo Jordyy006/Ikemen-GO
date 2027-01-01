@@ -178,8 +178,16 @@ impl Game {
         for index in 0..self.sim.chars.len().min(2) {
             let physical = input.players[index];
             let facing = self.sim.chars[index].facing;
-            let raw_left = if facing >= 0.0 { physical.left } else { physical.right };
-            let raw_right = if facing >= 0.0 { physical.right } else { physical.left };
+            let raw_left = if facing >= 0.0 {
+                physical.left
+            } else {
+                physical.right
+            };
+            let raw_right = if facing >= 0.0 {
+                physical.right
+            } else {
+                physical.left
+            };
             let left = physical.left && !physical.right;
             let right = physical.right && !physical.left;
             let up = physical.up && !physical.down;
