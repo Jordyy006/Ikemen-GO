@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use ikemen_content::{LoadedChar, Stage};
+use ikemen_content::{LoadedChar, ScreenpackDef, Stage};
 use ikemen_input::{CommandBuffer, CommandDef, PadState};
 use ikemen_render::Canvas;
 use ikemen_sff::Sff;
@@ -46,7 +46,37 @@ impl Game {
             Some(p) => Some(Stage::load(Path::new(p)).map_err(|e| e.to_string())?),
             None => None,
         };
+        Self::from_loaded(p1, p2, stage)
+    }
 
+    /// Starts a match from the screenpack's system.def and ordered select.def entries.
+    /// CLI indices are zero-based; stage_index=None leaves the stage unset.
+    pub fn from_screenpack(
+        system_def: &Path,
+        p1_index: usize,
+        p2_index: usize,
+        stage_index: Option<usize>,
+    ) -> Result<Self, String> {
+        let screenpack = ScreenpackDef::load(system_def).map_err(|e| e.to_string())?;
+        let p1_path = screenpack
+            .character_path(p1_index)
+            .ok_or_else(|| format!("player 1 character index {p1_index} is out of range"))?;
+        let p2_path = screenpack
+            .character_path(p2_index)
+            .ok_or_else(|| format!("player 2 character index {p2_index} is out of range"))?;
+        let p1 = LoadedChar::load(&p1_path).map_err(|e| e.to_string())?;
+        let p2 = LoadedChar::load(&p2_path).map_err(|e| e.to_string())?;
+        let stage = stage_index
+            .map(|index| screenpack.load_stage(index).map_err(|e| e.to_string()))
+            .transpose()?;
+        Self::from_loaded(p1, p2, stage)
+    }
+
+    fn from_loaded(
+        p1: LoadedChar,
+        p2: LoadedChar,
+        stage: Option<Stage>,
+    ) -> Result<Self, String> {
         let mut sim = Sim::new(StateTable::default());
         let mut sffs = Vec::new();
         let mut commands = Vec::new();
