@@ -162,13 +162,18 @@ impl Game {
             let facing = self.sim.chars[index].facing;
             let raw_left = if facing >= 0.0 { physical.left } else { physical.right };
             let raw_right = if facing >= 0.0 { physical.right } else { physical.left };
+            let left = physical.left && !physical.right;
+            let right = physical.right && !physical.left;
+            let up = physical.up && !physical.down;
+            let down = physical.down && !physical.up;
             let pad = PadState {
-                // Neutral SOCD: opposing directions cancel instead of
-                // producing impossible diagonal/forward-back commands.
-                left: raw_left && !raw_right,
-                right: raw_right && !raw_left,
-                up: physical.up && !physical.down,
-                down: physical.down && !physical.up,
+                // Keep screen-relative L/R separate from facing-relative F/B.
+                left,
+                right,
+                back: raw_left && !raw_right,
+                forward: raw_right && !raw_left,
+                up,
+                down,
                 ..physical
             };
             self.command_buffers[index].push(pad);
@@ -183,10 +188,10 @@ impl Game {
             if self.command_buffers[index].double_tap_back(10) {
                 hits.push("doubletapback".into());
             }
-            if pad.right {
+            if pad.forward {
                 hits.push("holdfwd".into());
             }
-            if pad.left {
+            if pad.back {
                 hits.push("holdback".into());
             }
             if pad.up {
@@ -199,7 +204,7 @@ impl Game {
             hits.dedup();
             let ch = &mut self.sim.chars[index];
             ch.commands = hits;
-            ch.guarding = pad.left;
+            ch.guarding = pad.back;
         }
         let known = self.sim.warnings.len();
         self.sim.tick().map_err(|e| format!("sim: {e:?}"))?;
