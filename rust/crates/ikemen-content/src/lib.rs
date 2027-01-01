@@ -622,7 +622,7 @@ pub fn parse_select_def(text: &str) -> (Vec<SelectCharEntry>, Vec<SelectStageEnt
 pub struct BgLayer {
     pub name: String,
     pub sprite: Option<(u16, u16)>,
-    pub start: [i32; 2],
+    pub start: [f32; 2],
     pub delta: [f32; 2],
     pub tile: [bool; 2],
     pub layer_no: i32,
@@ -755,8 +755,14 @@ impl Stage {
             };
             let start = {
                 let parts = nums("start");
-                let x = parts.first().map(|v| atoi(v)).unwrap_or(0);
-                let y = parts.get(1).map(|v| atoi(v)).unwrap_or(0);
+                let x = parts
+                    .first()
+                    .and_then(|value| value.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                let y = parts
+                    .get(1)
+                    .and_then(|value| value.parse::<f32>().ok())
+                    .unwrap_or(0.0);
                 [x, y]
             };
             let delta = {
@@ -970,7 +976,7 @@ mod screenpack_tests {
         assert_eq!(stage.player_facing, [1, -1]);
         assert_eq!(stage.layers.len(), 1);
         assert_eq!(stage.layers[0].sprite, Some((1, 0)));
-        assert_eq!(stage.layers[0].start, [12, 24]);
+        assert_eq!(stage.layers[0].start, [12.5, 24.25]);
         assert_eq!(stage.layers[0].tile, [true, false]);
         let _ = fs::remove_dir_all(&dir);
     }
