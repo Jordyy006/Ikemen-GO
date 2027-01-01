@@ -149,7 +149,11 @@ impl CommandBuffer {
         if !token_matches(last, &self.frames[len - 1], previous) {
             return false;
         }
-        if is_button_token(last) && previous.is_some_and(|pad| token_held(last, pad)) {
+        if is_button_token(last)
+            && !last.starts_with('/')
+            && !last.starts_with('~')
+            && previous.is_some_and(|pad| token_held(last, pad))
+        {
             return false;
         }
         let mut fi = len - 1;
