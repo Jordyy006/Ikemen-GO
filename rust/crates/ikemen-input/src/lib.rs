@@ -336,6 +336,13 @@ impl CommandBuffer {
                         break;
                     }
                     let candidate = last_match - 1;
+                    if candidate < min_index
+                        || last_match - candidate > step_window
+                        || !token_matches_at(&def.tokens[token_index - 1], &self.frames, candidate)
+                    {
+                        matched = false;
+                        break;
+                    }
                     if token_matches_at(&def.tokens[token_index - 1], &self.frames, candidate) {
                         last_match = candidate;
                         token_index -= 1;
