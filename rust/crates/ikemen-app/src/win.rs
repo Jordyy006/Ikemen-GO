@@ -167,7 +167,7 @@ mod key_config_tests {
     fn applies_user_keyboard_bindings_and_not_used_keys() {
         let mut bindings = [KeyBindings::default(), KeyBindings::default()];
         apply_key_config(
-            "[Keys_P1]\\nup = i\\na = k\\nb = Not used\\n[Keys_P2]\\nleft = LBRACKET\\nstart = RSHIFT\\n",
+            "[Keys_P1]\nup = i\na = k\nb = Not used\n[Keys_P2]\nleft = LBRACKET\nstart = RSHIFT\n",
             &mut bindings,
         );
         assert_eq!(bindings[0].up.unwrap().0, VK_I.0);
