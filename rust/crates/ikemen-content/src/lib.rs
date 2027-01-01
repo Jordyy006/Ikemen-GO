@@ -334,11 +334,21 @@ impl LoadedChar {
         // stcommon is compiled after command-file states, matching Go.
         for file in &def.stcommon {
             let path = resolve(file);
+            let (path, is_zss) = if !path.exists() && file.eq_ignore_ascii_case("common1.cns") {
+                let alt = path.with_extension("cns.zss");
+                if alt.exists() {
+                    (alt, true)
+                } else {
+                    continue;
+                }
+            } else {
+                (path, file.to_ascii_lowercase().ends_with(".zss"))
+            };
             if !path.exists() {
                 continue;
             }
             let content = read_text(&path)?;
-            if file.to_ascii_lowercase().ends_with(".zss") {
+            if is_zss {
                 let start = zss.warnings.len();
                 let part = zss
                     .compile_file(&content, &constants)
@@ -543,13 +553,14 @@ mod tests {
     fn parses_char_def_files() {
         let def = CharDef::parse(
             "[Info]\nname = \"Kung Fu Man\"\ndisplayname = \"KFM\"\nauthor = \"Elecbyte\"\n\
-             [Files]\ncmd = kfm.cmd\ncns = common1.cns, kfm.cns\nsff = kfm.sff\nanim = kfm.air\nsound = kfm.snd\n",
+             [Files]\ncmd = kfm.cmd\ncns = common1.cns, kfm.cns\nstcommon = common1.cns\nsff = kfm.sff\nanim = kfm.air\nsound = kfm.snd\n",
         );
         assert_eq!(def.name, "Kung Fu Man");
         assert_eq!(def.display_name, "KFM");
         assert_eq!(def.author, "Elecbyte");
         assert_eq!(def.cmd, vec!["kfm.cmd"]);
         assert_eq!(def.cns, vec!["common1.cns", "kfm.cns"]);
+        assert_eq!(def.stcommon, vec!["common1.cns"]);
         assert_eq!(def.sff.as_deref(), Some("kfm.sff"));
         assert_eq!(def.air, vec!["kfm.air"]);
         assert_eq!(def.snd.as_deref(), Some("kfm.snd"));
