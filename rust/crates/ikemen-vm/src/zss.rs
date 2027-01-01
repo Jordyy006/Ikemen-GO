@@ -172,13 +172,13 @@ pub enum Stmt {
     If {
         branches: Vec<(String, Vec<Stmt>)>,
         else_body: Vec<Stmt>,
-        persistent: i32,
+        persistent: Option<i32>,
         ignore_hit_pause: Option<bool>,
     },
     Ctrl {
         name: String,
         params: Vec<(String, String)>,
-        persistent: i32,
+        persistent: Option<i32>,
         ignore_hit_pause: Option<bool>,
         line: usize,
     },
@@ -398,7 +398,7 @@ impl<'a> Parser<'a> {
             }
             let line = self.line();
             // Optional `persistent(n)` and `ignoreHitPause` prefixes on `if`.
-            let mut persistent = 1;
+            let mut persistent = None;
             let mut ignore_hit_pause = None;
             loop {
                 // `ignoreHitPause if ...` is a prefix; a bare `ignoreHitPause{...}`
@@ -417,7 +417,7 @@ impl<'a> Parser<'a> {
                     self.expect_op("(")?;
                     let n = join_tokens(&self.take_until(&[")"]));
                     self.expect_op(")")?;
-                    persistent = n.trim().parse().unwrap_or(1);
+                    persistent = Some(n.trim().parse().unwrap_or(1));
                 } else {
                     break;
                 }
@@ -569,7 +569,7 @@ impl<'a> Parser<'a> {
 
     fn parse_if(
         &mut self,
-        persistent: i32,
+        persistent: Option<i32>,
         ignore_hit_pause: Option<bool>,
     ) -> Result<Stmt, ZssError> {
         let mut branches = Vec::new();
@@ -913,7 +913,7 @@ impl ZssCompiler {
                     // (persistent = 1, ignore_hit_pause = None) on each nested
                     // statement, so passing those values through directly would
                     // accidentally clear an outer prefix.
-                    let nested_persistent = if *p == 1 { persistent } else { *p };
+                    let nested_persistent = p.unwrap_or(persistent);
                     let nested_ignore_hit_pause = ihp.or(*ignore_hit_pause);
                     let mut prior_false = Expr::Int(1);
                     for (src, body) in branches {
@@ -966,7 +966,7 @@ impl ZssCompiler {
                             source: format!("zss:{line}"),
                         }],
                         params: ini,
-                        persistent: if *p == 1 { persistent } else { *p },
+                        persistent: p.unwrap_or(persistent),
                         ignore_hit_pause: ihp.or(*ignore_hit_pause),
                         source: format!("zss:{line} {name}"),
                     });
@@ -1230,6 +1230,19 @@ mod tests {
             .expect("nested ZSS should compile");
 
         assert_eq!(file.states[0].controllers[0].persistent, 2);
+    }
+
+    #[test]
+    fn nested_if_can_explicitly_reset_inherited_persistent_to_one() {
+        let mut compiler = ZssCompiler::new();
+        let file = compiler
+            .compile_file(
+                "[StateDef 0]\\npersistent(5) if 1 {\\n    persistent(1) if 1 {\\n        null {}\\n    }\\n}\\n",
+                &BTreeMap::new(),
+            )
+            .expect("nested ZSS should compile");
+
+        assert_eq!(file.states[0].controllers[0].persistent, 1);
     }
 
     #[test]
