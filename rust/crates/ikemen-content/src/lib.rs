@@ -481,6 +481,20 @@ impl ScreenpackDef {
             stages,
         })
     }
+
+
+    /// Resolves a selected character entry using the select.def directory.
+    pub fn character_path(&self, index: usize) -> Option<PathBuf> {
+        let entry = self.characters.get(index)?;
+        Some(resolve_screenpack_file(self.select_def.parent().unwrap_or_else(|| Path::new(".")), &entry.definition))
+    }
+
+    /// Resolves and loads a stage from the screenpack's ordered stage list.
+    pub fn load_stage(&self, index: usize) -> Result<Stage, ContentError> {
+        let entry = self.stages.get(index).ok_or_else(|| ContentError::Io(format!("stage index {index} is out of range")))?;
+        let path = resolve_screenpack_file(self.select_def.parent().unwrap_or_else(|| Path::new(".")), &entry.definition);
+        Stage::load(&path)
+    }
 }
 
 /// Parses ordered character and stage entries without relying on the INI map:
