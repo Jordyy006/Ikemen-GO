@@ -1634,11 +1634,11 @@ impl Sim {
         for common_no in [-4, -3, -2, -1] {
             self.run_common_state(i, common_no, true)?;
             if self.chars[i].pending_state.is_some() {
+                let previous_ps = self.chars[i].state.ps.clone();
                 self.chars[i].apply_pending_state();
                 self.chars[i].hitdef = None;
                 self.chars[i].hitstun = 0;
-                self.chars[i].state.ps.clear();
-                self.enter_state(i)?;
+                self.enter_state_during_hitpause(i, previous_ps)?;
             }
         }
 
@@ -1689,11 +1689,41 @@ impl Sim {
             }
         }
         if self.chars[i].pending_state.is_some() {
+            let previous_ps = self.chars[i].state.ps.clone();
             self.chars[i].apply_pending_state();
             self.chars[i].hitdef = None;
             self.chars[i].hitstun = 0;
-            self.chars[i].state.ps.clear();
-            self.enter_state(i)?;
+            self.enter_state_during_hitpause(i, previous_ps)?;
+        }
+        Ok(())
+    }
+
+    /// MUGEN carries current-state persistent counters across a ChangeState
+    /// performed during hit pause, then reconciles run-once and timed
+    /// controllers against the destination state's persistent settings.
+    fn enter_state_during_hitpause(
+        &mut self,
+        i: usize,
+        previous_ps: Vec<i32>,
+    ) -> Result<(), EvalError> {
+        self.enter_state(i)?;
+        let controllers = self
+            .state_table_for(i)
+            .states
+            .get(&self.chars[i].state.no)
+            .map(|state| state.controllers.clone())
+            .unwrap_or_default();
+        let counters = &mut self.chars[i].state.ps;
+        counters.resize(controllers.len(), 0);
+        for (index, ctrl) in controllers.iter().enumerate() {
+            let carried = previous_ps.get(index).copied().unwrap_or(0);
+            counters[index] = if ctrl.persistent == 0 && carried > 1 {
+                i32::MAX
+            } else if ctrl.persistent > 0 && carried == i32::MAX {
+                ctrl.persistent
+            } else {
+                carried
+            };
         }
         Ok(())
     }
