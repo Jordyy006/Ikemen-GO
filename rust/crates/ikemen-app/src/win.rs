@@ -11,6 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::game::{Game, Input, HEIGHT, WIDTH};
+use ikemen_input::PadState;
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if msg == WM_DESTROY {
@@ -115,11 +116,43 @@ pub fn run(mut game: Game) -> Result<()> {
             if down(VK_ESCAPE) {
                 return Ok(());
             }
-            let input = Input {
+            // Defaults mirror src/resources/defaultConfig.ini [Keys_P1]/[Keys_P2].
+            // P1: arrows + Z/X/C/A/S/D; P2: I/J/K/L + F/G/H/R/T/Y.
+            let p1 = PadState {
+                up: down(VK_UP),
+                down: down(VK_DOWN),
                 left: down(VK_LEFT),
                 right: down(VK_RIGHT),
-                attack: down(VK_A),
-                reset: down(VK_R),
+                a: down(VK_Z),
+                b: down(VK_X),
+                c: down(VK_C),
+                x: down(VK_A),
+                y: down(VK_S),
+                z: down(VK_D),
+                start: down(VK_RETURN),
+                d: down(VK_Q),
+                w: down(VK_W),
+                ..PadState::default()
+            };
+            let p2 = PadState {
+                up: down(VK_I),
+                down: down(VK_K),
+                left: down(VK_J),
+                right: down(VK_L),
+                a: down(VK_F),
+                b: down(VK_G),
+                c: down(VK_H),
+                x: down(VK_R),
+                y: down(VK_T),
+                z: down(VK_Y),
+                start: down(VK_RSHIFT),
+                d: down(VIRTUAL_KEY(0xDB)),
+                w: down(VIRTUAL_KEY(0xDD)),
+                ..PadState::default()
+            };
+            let input = Input {
+                players: [p1, p2],
+                reset: down(VK_F1),
             };
             if let Err(e) = game.tick(input) {
                 eprintln!("{e}");
