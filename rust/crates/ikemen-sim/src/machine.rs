@@ -2171,81 +2171,6 @@ impl Sim {
     }
 }
 
-#[cfg(test)]
-mod input_runtime_tests {
-    use super::*;
-
-    fn sim_with_cns(text: &str) -> Sim {
-        let cns = CnsFile::parse(text).unwrap();
-        let table = StateTable::from_cns(&cns).unwrap();
-        let mut sim = Sim::new(StateTable::default());
-        sim.add_char_with(CharState::default(), table, AnimationTable::default());
-        sim
-    }
-
-    #[test]
-    fn common_state_persistent_is_tracked_separately_from_current_state() {
-        let mut sim = sim_with_cns(
-            "[Statedef -2]\n[State -2, count]\ntype = VarAdd\nv = 0\nvalue = 1\npersistent = 2\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n",
-        );
-        sim.run_common_state(0, -2).unwrap();
-        assert_eq!(sim.chars[0].vars[0], 1);
-        sim.run_common_state(0, -2).unwrap();
-        assert_eq!(sim.chars[0].vars[0], 1);
-        sim.run_common_state(0, -2).unwrap();
-        assert_eq!(sim.chars[0].vars[0], 2);
-    }
-
-    #[test]
-    fn double_tap_forward_enters_run_state() {
-        let mut sim = sim_with_cns(
-            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 100]\ntype = S\nphysics = S\n",
-        );
-        sim.chars[0].commands = vec!["holdfwd".into(), "doubletapfwd".into()];
-        sim.tick().unwrap();
-        assert_eq!(sim.chars[0].state.no, 100);
-    }
-
-    #[test]
-    fn jump_and_crouch_inputs_enter_common_movement_states() {
-        let mut sim = sim_with_cns(
-            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 10]\ntype = C\nphysics = C\n[Statedef 40]\ntype = S\nphysics = S\nctrl = 0\n",
-        );
-        sim.chars[0].commands = vec!["holddown".into()];
-        sim.tick().unwrap();
-        assert_eq!(sim.chars[0].state.no, 10);
-
-        sim.chars[0].state.clear();
-        sim.chars[0].ctrl = true;
-        sim.chars[0].commands = vec!["holdup".into()];
-        sim.tick().unwrap();
-        assert_eq!(sim.chars[0].state.no, 40);
-    }
-
-    #[test]
-    fn round_reset_reapplies_state_zero_properties() {
-        let mut sim = sim_with_cns(
-            "[Statedef 0]\ntype = S\nphysics = S\nanim = 5\nctrl = 0\n[Statedef 200]\ntype = S\nphysics = N\nanim = 200\nctrl = 1\n",
-        );
-        sim.chars[0].state.no = 200;
-        sim.chars[0].ctrl = true;
-        sim.start_round();
-        assert_eq!(sim.chars[0].state.no, 0);
-        assert_eq!(sim.chars[0].anim_no, 5);
-        assert!(!sim.chars[0].ctrl);
-    }
-
-    #[test]
-    fn forward_input_enters_the_character_walk_state() {
-        let mut sim = sim_with_cns(
-            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 20]\ntype = S\nphysics = S\n[State 20, walk]\ntype = VelSet\nx = 3\ntrigger1 = command = \"holdfwd\"\n",
-        );
-        sim.chars[0].commands.push("holdfwd".into());
-        sim.tick().unwrap();
-        assert_eq!(sim.chars[0].state.no, 20);
-        assert!(sim.chars[0].pos[0] > 0.0);
-    }
-}
 
 /// Applies a `Target*` controller: triggers are already checked. Targets are
 /// stored as indices into `chars`; `id` filters by 1-based player number.
@@ -2363,3 +2288,80 @@ fn run_target_controller(
     }
     Ok(ExecResult::Executed)
 }
+
+#[cfg(test)]
+mod input_runtime_tests {
+    use super::*;
+
+    fn sim_with_cns(text: &str) -> Sim {
+        let cns = CnsFile::parse(text).unwrap();
+        let table = StateTable::from_cns(&cns).unwrap();
+        let mut sim = Sim::new(StateTable::default());
+        sim.add_char_with(CharState::default(), table, AnimationTable::default());
+        sim
+    }
+
+    #[test]
+    fn common_state_persistent_is_tracked_separately_from_current_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef -2]\n[State -2, count]\ntype = VarAdd\nv = 0\nvalue = 1\npersistent = 2\ntrigger1 = 1\n[Statedef 0]\ntype = S\nphysics = S\n",
+        );
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 1);
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 1);
+        sim.run_common_state(0, -2).unwrap();
+        assert_eq!(sim.chars[0].vars[0], 2);
+    }
+
+    #[test]
+    fn double_tap_forward_enters_run_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 100]\ntype = S\nphysics = S\n",
+        );
+        sim.chars[0].commands = vec!["holdfwd".into(), "doubletapfwd".into()];
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 100);
+    }
+
+    #[test]
+    fn jump_and_crouch_inputs_enter_common_movement_states() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 10]\ntype = C\nphysics = C\n[Statedef 40]\ntype = S\nphysics = S\nctrl = 0\n",
+        );
+        sim.chars[0].commands = vec!["holddown".into()];
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 10);
+
+        sim.chars[0].state.clear();
+        sim.chars[0].ctrl = true;
+        sim.chars[0].commands = vec!["holdup".into()];
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 40);
+    }
+
+    #[test]
+    fn round_reset_reapplies_state_zero_properties() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nanim = 5\nctrl = 0\n[Statedef 200]\ntype = S\nphysics = N\nanim = 200\nctrl = 1\n",
+        );
+        sim.chars[0].state.no = 200;
+        sim.chars[0].ctrl = true;
+        sim.start_round();
+        assert_eq!(sim.chars[0].state.no, 0);
+        assert_eq!(sim.chars[0].anim_no, 5);
+        assert!(!sim.chars[0].ctrl);
+    }
+
+    #[test]
+    fn forward_input_enters_the_character_walk_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\ntype = S\nphysics = S\nctrl = 1\n[Statedef 20]\ntype = S\nphysics = S\n[State 20, walk]\ntype = VelSet\nx = 3\ntrigger1 = command = \"holdfwd\"\n",
+        );
+        sim.chars[0].commands.push("holdfwd".into());
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 20);
+        assert!(sim.chars[0].pos[0] > 0.0);
+    }
+}
+
