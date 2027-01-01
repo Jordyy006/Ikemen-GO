@@ -299,7 +299,7 @@ impl LoadedChar {
             } else {
                 let part = CnsFile::parse(&content)
                     .map_err(|e| ContentError::Cns(format!("{}: {e:?}", path.display())))?;
-                cns.states.extend(part.states);
+                cns.merge_file(part);
             }
             for w in &zss.warnings[start..] {
                 eprintln!("ZSS {}: {w}", path.display());
@@ -319,14 +319,14 @@ impl LoadedChar {
                 let part = zss
                     .compile_file(&content, &constants)
                     .map_err(|e| ContentError::Cns(format!("{}: {e}", path.display())))?;
-                cns.states.extend(part.states);
+                cns.merge_file(part);
                 for warning in &zss.warnings[start..] {
                     eprintln!("ZSS {}: {warning}", path.display());
                 }
             } else {
                 let part = CnsFile::parse(&content)
                     .map_err(|e| ContentError::Cns(format!("{}: {e:?}", path.display())))?;
-                cns.states.extend(part.states);
+                cns.merge_file(part);
             }
         }
 
@@ -352,14 +352,14 @@ impl LoadedChar {
                 let part = zss
                     .compile_file(&content, &constants)
                     .map_err(|e| ContentError::Cns(format!("{}: {e}", path.display())))?;
-                cns.states.extend(part.states);
+                cns.merge_file(part);
                 for warning in &zss.warnings[start..] {
                     eprintln!("ZSS {}: {warning}", path.display());
                 }
             } else {
                 let part = CnsFile::parse(&content)
                     .map_err(|e| ContentError::Cns(format!("{}: {e:?}", path.display())))?;
-                cns.states.extend(part.states);
+                cns.merge_file(part);
             }
         }
 
