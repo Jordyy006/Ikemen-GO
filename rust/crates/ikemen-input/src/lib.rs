@@ -10,7 +10,7 @@ use ikemen_def::IniDocument;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandDef {
     pub name: String,
-    /// Normalized command tokens, e.g. `["d", "df", "f", "a"]`.
+    /// Normalized command tokens, e.g. `["D", "DF", "F", "a"]`.
     pub tokens: Vec<String>,
     pub time: i32,
     pub buffer_time: i32,
@@ -64,7 +64,7 @@ pub fn parse_cmd(text: &str) -> Vec<CommandDef> {
                 name,
                 tokens,
                 time,
-                step_time: atoi(section.get("step.time").unwrap_or(&time.to_string())),
+                step_time: section.get("step.time").map(|value| atoi(value)).unwrap_or(time),
                 buffer_time: atoi(section.get("buffer.time").unwrap_or("1")),
             })
         })
@@ -564,6 +564,7 @@ time = 15
             name: "hold-three-a".into(),
             tokens: vec!["/3a".into()],
             time: 5,
+            step_time: 0,
             buffer_time: 1,
         };
         let mut enough = CommandBuffer::new(10);
@@ -727,12 +728,14 @@ time = 15
             name: "release".into(),
             tokens: vec!["~D".into()],
             time: 5,
+            step_time: 0,
             buffer_time: 1,
         };
         let hold = CommandDef {
             name: "hold".into(),
             tokens: vec!["/a".into()],
             time: 5,
+            step_time: 0,
             buffer_time: 1,
         };
         let mut buf = CommandBuffer::new(10);
@@ -761,6 +764,7 @@ time = 15
             name: "a".into(),
             tokens: vec!["a".into()],
             time: 15,
+            step_time: 0,
             buffer_time: 1,
         };
         let mut buf = CommandBuffer::new(60);
