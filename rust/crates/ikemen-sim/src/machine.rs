@@ -373,7 +373,9 @@ impl StateTable {
                         .params
                         .entries
                         .extend(compiled.def.params.entries.clone());
-                    existing.controllers.extend(compiled.controllers.iter().cloned());
+                    existing
+                        .controllers
+                        .extend(compiled.controllers.iter().cloned());
                 }
                 // Positive StateDefs are not replaced by later files.
                 std::collections::hash_map::Entry::Occupied(_) => {}
