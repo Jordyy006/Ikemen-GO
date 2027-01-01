@@ -1237,7 +1237,7 @@ mod tests {
         let mut compiler = ZssCompiler::new();
         let file = compiler
             .compile_file(
-                "[StateDef 0]\\npersistent(5) if 1 {\\n    persistent(1) if 1 {\\n        null {}\\n    }\\n}\\n",
+                "[StateDef 0]\npersistent(5) if 1 {\n    persistent(1) if 1 {\n        null {}\n    }\n}\n",
                 &BTreeMap::new(),
             )
             .expect("nested ZSS should compile");
