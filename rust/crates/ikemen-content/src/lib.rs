@@ -44,7 +44,9 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, ContentError> {
 }
 
 fn unquote(s: &str) -> String {
-    s.trim().trim_matches('"').to_string()
+    s.trim()
+        .trim_matches(|ch| ch == '"' || ch == '\'')
+        .to_string()
 }
 
 /// `[Common] States` from `src/resources/defaultConfig.ini`.
@@ -242,15 +244,7 @@ impl LoadedChar {
         let data_dir = find_data_dir(dir);
         // Next to the `.def` first, then the shared `data/` directory.
         let resolve = |name: &str| {
-            let local = dir.join(name);
-            let shared = data_dir.join(name);
-            // Prefer the local file; when absent, fall back to `data/` (and
-            // its `.zss` variant in the caller).
-            if local.exists() {
-                local
-            } else {
-                shared
-            }
+            resolve_search_file(name, &[dir, Path::new(""), &data_dir], None)
         };
 
         let mut constants: BTreeMap<String, f32> = BTreeMap::new();
@@ -444,16 +438,53 @@ pub struct SelectStageEntry {
     pub options: Vec<String>,
 }
 
+/// Mirrors Ikemen's SearchFile ordering: file-relative roots first, then
+/// the working directory and shared data directory. A default directory is
+/// searched under each root unless the path already contains that prefix.
+fn resolve_search_file(name: &str, roots: &[&Path], default_dir: Option<&str>) -> PathBuf {
+    let normalized = name.trim().replace('\\', "/");
+    let path = PathBuf::from(&normalized);
+
+    if path.is_absolute() && path.exists() {
+        return path;
+    }
+
+    let has_default_prefix = default_dir.is_some_and(|default| {
+        normalized
+            .to_ascii_lowercase()
+            .starts_with(&default.to_ascii_lowercase())
+    });
+
+    let mut first_candidate = None;
+    for root in roots {
+        let candidate = root.join(&path);
+        if first_candidate.is_none() {
+            first_candidate = Some(candidate.clone());
+        }
+        if candidate.exists() {
+            return candidate;
+        }
+
+        if let Some(default) = default_dir.filter(|_| !has_default_prefix) {
+            let candidate = root.join(default).join(&path);
+            if first_candidate.is_none() {
+                first_candidate = Some(candidate.clone());
+            }
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
+
+    if path.exists() {
+        return path;
+    }
+    first_candidate.unwrap_or(path)
+}
+
 fn resolve_screenpack_file(motif_dir: &Path, name: &str) -> PathBuf {
-    let local = motif_dir.join(name);
-    if local.exists() {
-        return local;
-    }
-    let shared = motif_dir.join("data").join(name);
-    if shared.exists() {
-        return shared;
-    }
-    local
+    let data_dir = find_data_dir(motif_dir);
+    resolve_search_file(name, &[motif_dir, Path::new(""), &data_dir], None)
 }
 
 /// Reads the screenpack's own file references; it does not select a built-in
@@ -488,24 +519,56 @@ impl ScreenpackDef {
         })
     }
 
-    /// Resolves a selected character entry using the select.def directory.
+    /// Resolves a selected character entry with the same extension and
+    /// default `chars/` rules as Ikemen's select.def loader. Special slots and
+    /// ZIP packages are not yet loadable by this Rust runtime.
     pub fn character_path(&self, index: usize) -> Option<PathBuf> {
         let entry = self.characters.get(index)?;
-        Some(resolve_screenpack_file(
-            self.select_def.parent().unwrap_or_else(|| Path::new(".")),
-            &entry.definition,
+        let raw = entry.definition.trim();
+        let lower = raw.to_ascii_lowercase();
+        if matches!(lower.as_str(), "randomselect" | "dummyslot" | "skipslot")
+            || lower.ends_with(".zip")
+        {
+            return None;
+        }
+
+        let mut definition = raw.replace('\\', "/");
+        if !definition.to_ascii_lowercase().ends_with(".def") {
+            if !definition.contains('/') {
+                let basename = Path::new(&definition)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&definition);
+                definition = format!("{definition}/{basename}.def");
+            } else {
+                definition.push_str(".def");
+            }
+        }
+
+        let data_dir = find_data_dir(self.select_def.parent().unwrap_or_else(|| Path::new(".")));
+        Some(resolve_search_file(
+            &definition,
+            &[Path::new(""), &data_dir],
+            Some("chars/"),
         ))
     }
 
-    /// Resolves and loads a stage from the screenpack's ordered stage list.
+    /// Resolves and loads a stage using the engine's `stages/` default
+    /// directory and shared `data/` search path.
     pub fn load_stage(&self, index: usize) -> Result<Stage, ContentError> {
         let entry = self
             .stages
             .get(index)
             .ok_or_else(|| ContentError::Io(format!("stage index {index} is out of range")))?;
-        let path = resolve_screenpack_file(
-            self.select_def.parent().unwrap_or_else(|| Path::new(".")),
-            &entry.definition,
+        let mut definition = entry.definition.replace('\\', "/");
+        if !definition.to_ascii_lowercase().ends_with(".def") {
+            definition.push_str(".def");
+        }
+        let data_dir = find_data_dir(self.select_def.parent().unwrap_or_else(|| Path::new(".")));
+        let path = resolve_search_file(
+            &definition,
+            &[Path::new(""), &data_dir],
+            Some("stages/"),
         );
         Stage::load(&path)
     }
@@ -592,10 +655,14 @@ impl Stage {
             .map(unquote)
             .filter(|s| !s.is_empty());
 
+        let data_dir = find_data_dir(dir);
+        let resolve_stage_file = |name: &str| {
+            resolve_search_file(name, &[dir, Path::new(""), &data_dir], None)
+        };
         let sff = match spr_name {
             Some(name) => Some(
                 Sff::open(
-                    &read_bytes(&resolve_screenpack_file(dir, &name))?,
+                    &read_bytes(&resolve_stage_file(&name))?,
                     SffKind::Stage,
                 )
                 .map_err(|e| ContentError::Sff(e.to_string()))?,
@@ -604,7 +671,7 @@ impl Stage {
         };
 
         let layers_text = match bg_name {
-            Some(name) => read_text(&resolve_screenpack_file(dir, &name))?,
+            Some(name) => read_text(&resolve_stage_file(&name))?,
             None => text,
         };
         let layers_doc = IniDocument::parse(&layers_text);
