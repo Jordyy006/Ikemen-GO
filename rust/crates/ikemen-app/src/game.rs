@@ -140,6 +140,7 @@ impl Game {
     pub fn tick(&mut self, input: Input) -> Result<(), String> {
         if input.reset {
             self.sim.start_round();
+            self.command_buffers = std::array::from_fn(|_| CommandBuffer::new(60));
             for (index, ch) in self.sim.chars.iter_mut().enumerate() {
                 let position = self
                     .spawn_positions
@@ -160,11 +161,15 @@ impl Game {
         for index in 0..self.sim.chars.len().min(2) {
             let physical = input.players[index];
             let facing = self.sim.chars[index].facing;
+            let raw_left = if facing >= 0.0 { physical.left } else { physical.right };
+            let raw_right = if facing >= 0.0 { physical.right } else { physical.left };
             let pad = PadState {
-                left: if facing >= 0.0 { physical.left } else { physical.right },
-                right: if facing >= 0.0 { physical.right } else { physical.left },
-                up: physical.up,
-                down: physical.down,
+                // Neutral SOCD: opposing directions cancel instead of
+                // producing impossible diagonal/forward-back commands.
+                left: raw_left && !raw_right,
+                right: raw_right && !raw_left,
+                up: physical.up && !physical.down,
+                down: physical.down && !physical.up,
                 ..physical
             };
             self.command_buffers[index].push(pad);
