@@ -1589,10 +1589,23 @@ impl Sim {
     }
 
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
-        // Common state -1 runs first each tick.
-        self.run_common_state(i, -1)?;
-        let common_changed = self.chars[i].pending_state.is_some();
-        if common_changed {
+        // Go's actionRun executes the global/player minus states in order.
+        // State -4 is global, -3/-2 are player-wide, and -1 is command input.
+        let mut common_changed = false;
+        for common_no in [-4, -3, -2, -1] {
+            self.run_common_state(i, common_no)?;
+            if self.chars[i].pending_state.is_some() {
+                common_changed = true;
+                self.chars[i].apply_pending_state();
+                self.chars[i].hitdef = None;
+                self.chars[i].hitstun = 0;
+                self.chars[i].state.ps.clear();
+                self.enter_state(i)?;
+            }
+        }
+        self.apply_basic_keys(i);
+        if self.chars[i].pending_state.is_some() {
+            common_changed = true;
             self.chars[i].apply_pending_state();
             self.chars[i].hitdef = None;
             self.chars[i].hitstun = 0;
@@ -1669,8 +1682,61 @@ impl Sim {
         Ok(())
     }
 
+    /// Built-in M.U.G.E.N movement controls. Attack buttons are never
+    /// mapped to a guessed StateDef: they are consumed by the character's
+    /// own .cmd commands and CNS/ZSS controllers.
+    fn apply_basic_keys(&mut self, i: usize) {
+        if self.round_over || i >= self.chars.len() {
+            return;
+        }
+        let commands = &self.chars[i].commands;
+        let forward = commands.iter().any(|name| name == "holdfwd");
+        let back = commands.iter().any(|name| name == "holdback");
+        let up = commands.iter().any(|name| name == "holdup");
+        let down = commands.iter().any(|name| name == "holddown");
+        let ch = &self.chars[i];
+        if !ch.ctrl || ch.hitstun > 0 || ch.hitpause > 0 {
+            return;
+        }
+        let state_type = ch.state.state_type;
+        let state_no = ch.state.no;
+
+        // Guard only when the opponent is close enough and currently attacking.
+        let enemy_attacking = self
+            .chars
+            .get(1usize.saturating_sub(i))
+            .is_some_and(|enemy| {
+                enemy.life > 0
+                    && enemy.hitdef.is_some()
+                    && (enemy.pos[0] - ch.pos[0]).abs() <= 100.0
+            });
+        if back && enemy_attacking && ch.state.move_type == crate::state_type::MoveType::I {
+            self.chars[i].pending_state = Some(120);
+            return;
+        }
+
+        let next = if up && state_type == StateType::S && state_no != 40 {
+            Some(40)
+        } else if down && state_type == StateType::S && !matches!(state_no, 10 | 12 | 100) {
+            Some(10)
+        } else if !down && state_type == StateType::C && !matches!(state_no, 10 | 12) {
+            Some(12)
+        } else if state_type == StateType::S && (forward ^ back) && !matches!(state_no, 10 | 12 | 20 | 100) {
+            Some(20)
+        } else if state_no == 20 && forward == back {
+            Some(0)
+        } else {
+            None
+        };
+        if let Some(target) = next {
+            if self.state_table_for(i).states.contains_key(&target) {
+                self.chars[i].pending_state = Some(target);
+            }
+        }
+    }
+
     /// Applies the StateDef of the state that was just entered: state/move
-    /// type, physics and `anim`.
+    /// type, physics, animation and optional control flag.
     fn enter_state(&mut self, i: usize) -> Result<(), EvalError> {
         let no = self.chars[i].state.no;
         let Some(def) = self
@@ -1694,6 +1760,14 @@ impl Sim {
         if let Some(expr) = def.anim.clone() {
             match eval(&expr, &self.chars[i]) {
                 Ok(v) => self.chars[i].anim_no = v.as_i32(),
+                Err(e) => {
+                    self.warnings.insert(e.to_string());
+                }
+            }
+        }
+        if let Some(expr) = def.ctrl.clone() {
+            match eval(&expr, &self.chars[i]) {
+                Ok(value) => self.chars[i].ctrl = value.truthy(),
                 Err(e) => {
                     self.warnings.insert(e.to_string());
                 }
