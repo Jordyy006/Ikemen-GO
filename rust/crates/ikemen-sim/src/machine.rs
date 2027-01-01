@@ -2419,9 +2419,9 @@ mod input_runtime_tests {
         );
         sim.run_common_state(0, -2, false).unwrap();
         assert_eq!(sim.chars[0].vars[0], 1);
-        sim.run_common_state(0, -2).unwrap();
+        sim.run_common_state(0, -2, false).unwrap();
         assert_eq!(sim.chars[0].vars[0], 1);
-        sim.run_common_state(0, -2).unwrap();
+        sim.run_common_state(0, -2, false).unwrap();
         assert_eq!(sim.chars[0].vars[0], 2);
     }
 
