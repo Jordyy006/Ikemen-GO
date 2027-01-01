@@ -2184,6 +2184,32 @@ mod input_runtime_tests {
     }
 
     #[test]
+    fn double_tap_forward_enters_run_state() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\\ntype = S\\nphysics = S\\nctrl = 1\\n[Statedef 100]\\ntype = S\\nphysics = S\\n",
+        );
+        sim.chars[0].commands = vec!["holdfwd".into(), "doubletapfwd".into()];
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 100);
+    }
+
+    #[test]
+    fn jump_and_crouch_inputs_enter_common_movement_states() {
+        let mut sim = sim_with_cns(
+            "[Statedef 0]\\ntype = S\\nphysics = S\\nctrl = 1\\n[Statedef 10]\\ntype = C\\nphysics = C\\n[Statedef 40]\\ntype = S\\nphysics = S\\nctrl = 0\\n",
+        );
+        sim.chars[0].commands = vec!["holddown".into()];
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 10);
+
+        sim.chars[0].state.clear();
+        sim.chars[0].ctrl = true;
+        sim.chars[0].commands = vec!["holdup".into()];
+        sim.tick().unwrap();
+        assert_eq!(sim.chars[0].state.no, 40);
+    }
+
+    #[test]
     fn round_reset_reapplies_state_zero_properties() {
         let mut sim = sim_with_cns(
             "[Statedef 0]\ntype = S\nphysics = S\nanim = 5\nctrl = 0\n[Statedef 200]\ntype = S\nphysics = N\nanim = 200\nctrl = 1\n",
