@@ -1716,6 +1716,8 @@ impl Sim {
         let commands = &self.chars[i].commands;
         let forward = commands.iter().any(|name| name == "holdfwd");
         let back = commands.iter().any(|name| name == "holdback");
+        let run_forward = commands.iter().any(|name| name == "doubletapfwd");
+        let run_back = commands.iter().any(|name| name == "doubletapback");
         let up = commands.iter().any(|name| name == "holdup");
         let down = commands.iter().any(|name| name == "holddown");
         let ch = &self.chars[i];
@@ -1739,7 +1741,11 @@ impl Sim {
             return;
         }
 
-        let next = if up && state_type == StateType::S && state_no != 40 {
+        let next = if run_forward && forward && state_type == StateType::S && state_no != 100 {
+            Some(100)
+        } else if run_back && back && state_type == StateType::S && state_no != 105 {
+            Some(105)
+        } else if up && state_type == StateType::S && state_no != 40 {
             Some(40)
         } else if down && state_type == StateType::S && !matches!(state_no, 10 | 12 | 100) {
             Some(10)
