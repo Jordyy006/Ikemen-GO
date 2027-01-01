@@ -107,10 +107,13 @@ pub fn token_held(tok: &str, pad: &PadState) -> bool {
 }
 
 fn is_button_token(tok: &str) -> bool {
-    let token = tok
+    let token = tok.strip_prefix('>').unwrap_or(tok);
+    let token = token
         .strip_prefix('/')
-        .or_else(|| tok.strip_prefix('~'))
-        .unwrap_or(tok);
+        .or_else(|| token.strip_prefix('~'))
+        .unwrap_or(token);
+    let digits = token.chars().take_while(|ch| ch.is_ascii_digit()).count();
+    let token = &token[digits..];
     if token.contains('+') {
         return token.split('+').all(is_button_token);
     }
@@ -120,15 +123,45 @@ fn is_button_token(tok: &str) -> bool {
     )
 }
 
-/// Evaluates release (`~`) and held (`/`) modifiers using adjacent frames.
-fn token_matches(tok: &str, current: &PadState, previous: Option<&PadState>) -> bool {
-    if let Some(inner) = tok.strip_prefix('~') {
-        return !token_held(inner, current) && previous.is_some_and(|pad| token_held(inner, pad));
+/// Evaluates one command token at a specific history frame. Charge tokens such
+/// as `~30a` require the button to have been held for the requested frames
+/// before its release.
+fn token_matches_at(tok: &str, frames: &[PadState], index: usize) -> bool {
+    let token = tok.strip_prefix('>').unwrap_or(tok);
+    let current = &frames[index];
+    let previous = index.checked_sub(1).map(|previous| &frames[previous]);
+    if let Some(release) = token.strip_prefix('~') {
+        let digits = release.chars().take_while(|ch| ch.is_ascii_digit()).count();
+        let (charge, inner) = release.split_at(digits);
+        if inner.is_empty() || token_held(inner, current) {
+            return false;
+        }
+        let Some(previous) = previous else {
+            return false;
+        };
+        if !token_held(inner, previous) {
+            return false;
+        }
+        if let Ok(required) = charge.parse::<usize>() {
+            let mut held_frames = 0;
+            let mut cursor = index;
+            while cursor > 0 {
+                cursor -= 1;
+                if token_held(inner, &frames[cursor]) {
+                    held_frames += 1;
+                } else {
+                    break;
+                }
+            }
+            return held_frames >= required;
+        }
+        return true;
     }
-    if let Some(inner) = tok.strip_prefix('/') {
-        return token_held(inner, current) && previous.is_some_and(|pad| token_held(inner, pad));
+    if let Some(inner) = token.strip_prefix('/') {
+        return token_held(inner, current)
+            && previous.is_some_and(|pad| token_held(inner, pad));
     }
-    token_held(tok, current)
+    token_held(token, current)
 }
 
 /// Sliding window of the most recent pad frames, used to match [`CommandDef`]
@@ -181,42 +214,73 @@ impl CommandBuffer {
             .any(|index| held(&self.frames[index]) && !held(&self.frames[index.saturating_sub(1)]))
     }
 
-    /// Greedy backwards match: the command tokens must appear in order inside
-    /// the last `def.time` frames (repeated frames are allowed).
+    /// Matches a command over its input-time window and keeps it available
+    /// for its configured buffer.time window after completion.
     pub fn matches(&self, def: &CommandDef) -> bool {
         if def.tokens.is_empty() || self.frames.is_empty() {
             return false;
         }
         let len = self.frames.len();
-        let window = (def.time.max(1) as usize).min(len);
-        let min_fi = len - window;
-        let last = def.tokens.last().expect("non-empty command");
-        let previous = len.checked_sub(2).map(|index| &self.frames[index]);
-        // A command is not allowed to remain latched from an old direction or
-        // button sequence after the final token has been released.
-        if !token_matches(last, &self.frames[len - 1], previous) {
-            return false;
-        }
-        if is_button_token(last)
-            && !last.starts_with('/')
-            && !last.starts_with('~')
-            && previous.is_some_and(|pad| token_held(last, pad))
-        {
-            return false;
-        }
-        let mut fi = len - 1;
-        let mut ti = def.tokens.len() - 1;
-        while ti > 0 {
-            if fi == min_fi {
-                return false;
+        let buffer_window = (def.buffer_time.max(1) as usize).min(len);
+        let first_end = len - buffer_window;
+        let sequence = def.time.max(1) as usize;
+        let last = def.tokens.len() - 1;
+
+        for end in (first_end..len).rev() {
+            if !token_matches_at(&def.tokens[last], &self.frames, end) {
+                continue;
             }
-            fi -= 1;
-            let previous = fi.checked_sub(1).map(|index| &self.frames[index]);
-            if token_matches(&def.tokens[ti - 1], &self.frames[fi], previous) {
-                ti -= 1;
+            if is_button_token(&def.tokens[last])
+                && !def.tokens[last].starts_with('/')
+                && !def.tokens[last].starts_with('~')
+                && end > 0
+                && token_held(&def.tokens[last], &self.frames[end - 1])
+            {
+                continue;
+            }
+            let min_index = end.saturating_add(1).saturating_sub(sequence);
+            let mut last_match = end;
+            let mut token_index = last;
+            let mut matched = true;
+            while token_index > 0 {
+                let strict = def.tokens[token_index].starts_with('>');
+                if strict {
+                    if last_match == 0 {
+                        matched = false;
+                        break;
+                    }
+                    let candidate = last_match - 1;
+                    if token_matches_at(&def.tokens[token_index - 1], &self.frames, candidate) {
+                        last_match = candidate;
+                        token_index -= 1;
+                    } else {
+                        matched = false;
+                        break;
+                    }
+                } else {
+                    let mut candidate = last_match;
+                    let mut found = None;
+                    while candidate > min_index {
+                        candidate -= 1;
+                        if token_matches_at(&def.tokens[token_index - 1], &self.frames, candidate) {
+                            found = Some(candidate);
+                            break;
+                        }
+                    }
+                    if let Some(candidate) = found {
+                        last_match = candidate;
+                        token_index -= 1;
+                    } else {
+                        matched = false;
+                        break;
+                    }
+                }
+            }
+            if matched {
+                return true;
             }
         }
-        true
+        false
     }
 }
 
