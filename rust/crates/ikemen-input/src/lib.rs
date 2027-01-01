@@ -230,11 +230,12 @@ impl CommandBuffer {
             if !token_matches_at(&def.tokens[last], &self.frames, end) {
                 continue;
             }
-            if is_button_token(&def.tokens[last])
-                && !def.tokens[last].starts_with('/')
-                && !def.tokens[last].starts_with('~')
+            let final_token = def.tokens[last].strip_prefix('>').unwrap_or(&def.tokens[last]);
+            if is_button_token(final_token)
+                && !final_token.starts_with('/')
+                && !final_token.starts_with('~')
                 && end > 0
-                && token_held(&def.tokens[last], &self.frames[end - 1])
+                && token_held(final_token, &self.frames[end - 1])
             {
                 continue;
             }
@@ -446,6 +447,105 @@ time = 15
         });
         assert!(buf.double_tap_forward(10));
         assert!(!buf.double_tap_back(10));
+    }
+
+    #[test]
+    fn honors_command_buffer_time_after_button_release() {
+        let def = CommandDef {
+            name: "buffered-a".into(),
+            tokens: vec!["a".into()],
+            time: 5,
+            buffer_time: 2,
+        };
+        let mut buf = CommandBuffer::new(10);
+        buf.push(PadState::default());
+        buf.push(PadState {
+            a: true,
+            ..PadState::default()
+        });
+        buf.push(PadState::default());
+        assert!(buf.matches(&def));
+    }
+
+    #[test]
+    fn charge_time_requires_the_requested_hold_duration() {
+        let def = CommandDef {
+            name: "charged-a".into(),
+            tokens: vec!["~3a".into()],
+            time: 10,
+            buffer_time: 1,
+        };
+        let mut enough = CommandBuffer::new(20);
+        for _ in 0..3 {
+            enough.push(PadState {
+                a: true,
+                ..PadState::default()
+            });
+        }
+        enough.push(PadState::default());
+        assert!(enough.matches(&def));
+
+        let mut too_short = CommandBuffer::new(20);
+        for _ in 0..2 {
+            too_short.push(PadState {
+                a: true,
+                ..PadState::default()
+            });
+        }
+        too_short.push(PadState::default());
+        assert!(!too_short.matches(&def));
+    }
+
+    #[test]
+    fn strict_step_requires_adjacent_command_frames() {
+        let def = CommandDef {
+            name: "strict-qcf".into(),
+            tokens: vec!["D".into(), ">DF".into(), "F".into(), "a".into()],
+            time: 10,
+            buffer_time: 1,
+        };
+        let mut exact = CommandBuffer::new(20);
+        exact.push(PadState {
+            down: true,
+            ..PadState::default()
+        });
+        exact.push(PadState {
+            down: true,
+            forward: true,
+            ..PadState::default()
+        });
+        exact.push(PadState {
+            forward: true,
+            ..PadState::default()
+        });
+        exact.push(PadState {
+            forward: true,
+            a: true,
+            ..PadState::default()
+        });
+        assert!(exact.matches(&def));
+
+        let mut with_gap = CommandBuffer::new(20);
+        with_gap.push(PadState {
+            down: true,
+            ..PadState::default()
+        });
+        with_gap.push(PadState::default());
+        with_gap.push(PadState {
+            down: true,
+            forward: true,
+            ..PadState::default()
+        });
+        with_gap.push(PadState {
+            forward: true,
+            ..PadState::default()
+        });
+        with_gap.push(PadState {
+            forward: true,
+            a: true,
+            ..PadState::default()
+        });
+        assert!(!with_gap.matches(&def));
     }
 
     #[test]
