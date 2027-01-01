@@ -2332,11 +2332,14 @@ mod input_runtime_tests {
         sim.tick().unwrap();
         assert_eq!(sim.chars[0].state.no, 10);
 
-        sim.chars[0].state.clear();
-        sim.chars[0].ctrl = true;
-        sim.chars[0].commands = vec!["holdup".into()];
-        sim.tick().unwrap();
-        assert_eq!(sim.chars[0].state.no, 40);
+        // Use a fresh round: a single-character Sim ends its round after the
+        // first tick, which correctly blocks further player input.
+        let mut jump_sim = sim_with_cns(
+            "[Statedef 0]\\ntype = S\\nphysics = S\\nctrl = 1\\n[Statedef 40]\\ntype = S\\nphysics = S\\nctrl = 0\\n",
+        );
+        jump_sim.chars[0].commands = vec!["holdup".into()];
+        jump_sim.tick().unwrap();
+        assert_eq!(jump_sim.chars[0].state.no, 40);
     }
 
     #[test]
