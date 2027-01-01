@@ -266,20 +266,8 @@ fn draw_stage_layers(c: &mut Canvas, stage: &Stage, camera_x: f32, layer_no: i32
             if let Some(sprite) = sff.sprite(group, number) {
                 let x = WIDTH as i32 / 2 + layer.start[0] - (camera_x * layer.delta[0]) as i32;
                 let y = GROUND + layer.start[1];
-                let xs = tiled_positions(
-                    x,
-                    sprite.axis_x,
-                    sprite.width,
-                    layer.tile[0],
-                    WIDTH,
-                );
-                let ys = tiled_positions(
-                    y,
-                    sprite.axis_y,
-                    sprite.height,
-                    layer.tile[1],
-                    HEIGHT,
-                );
+                let xs = tiled_positions(x, sprite.axis_x, sprite.width, layer.tile[0], WIDTH);
+                let ys = tiled_positions(y, sprite.axis_y, sprite.height, layer.tile[1], HEIGHT);
                 for &draw_x in &xs {
                     for &draw_y in &ys {
                         c.draw_sprite(sff, sprite, draw_x, draw_y, false);
@@ -462,7 +450,10 @@ Clsn2: 1
             vec![0, 100, 200, 300]
         );
         assert_eq!(tiled_positions(10, 0, 100, false, 320), vec![10]);
-        assert_eq!(tiled_positions(0, 10, 100, true, 320), vec![0, 100, 200, 300]);
+        assert_eq!(
+            tiled_positions(0, 10, 100, true, 320),
+            vec![0, 100, 200, 300]
+        );
     }
 
     #[test]
