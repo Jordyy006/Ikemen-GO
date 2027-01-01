@@ -293,7 +293,7 @@ impl LoadedChar {
             let start = zss.warnings.len();
             if is_zss {
                 match zss.compile_file(&content, &constants) {
-                    Ok(part) => cns.states.extend(part.states),
+                    Ok(part) => cns.merge_file(part),
                     Err(e) => return Err(ContentError::Cns(format!("{}: {e}", path.display()))),
                 }
             } else {
