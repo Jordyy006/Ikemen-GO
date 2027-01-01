@@ -186,6 +186,8 @@ pub struct CharState {
     pub locals: std::collections::BTreeMap<String, f32>,
     /// ZSS `sysVar(n)` values.
     pub sysvars: std::collections::BTreeMap<i32, i32>,
+    /// Persistent counters for the independent common states -4 through -1.
+    pub common_state_ps: std::collections::BTreeMap<i32, Vec<i32>>,
     /// Global frame counter (`gameTime`).
     pub game_time: i32,
     pub ctrl: bool,
@@ -278,6 +280,7 @@ impl Default for CharState {
             localcoord: [320.0, 240.0],
             locals: std::collections::BTreeMap::new(),
             sysvars: std::collections::BTreeMap::new(),
+            common_state_ps: std::collections::BTreeMap::new(),
             game_time: 0,
             ctrl: true,
             vars: vec![0; DEFAULT_VAR_COUNT],
