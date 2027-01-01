@@ -345,39 +345,9 @@ impl StateTable {
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     slot.insert(compiled);
                 }
-                std::collections::hash_map::Entry::Occupied(mut slot) if number < 0 => {
-                    // Go's CharCompiler merges repeated negative StateDefs
-                    // (notably -1/-2) across files, while positive StateDefs
-                    // are first-definition-wins.
-                    let existing = Arc::make_mut(slot.get_mut());
-                    if compiled.def.state_type.is_some() {
-                        existing.def.state_type = compiled.def.state_type;
-                    }
-                    if compiled.def.move_type.is_some() {
-                        existing.def.move_type = compiled.def.move_type;
-                    }
-                    if compiled.def.physics.is_some() {
-                        existing.def.physics = compiled.def.physics;
-                    }
-                    if compiled.def.anim.is_some() {
-                        existing.def.anim = compiled.def.anim.clone();
-                    }
-                    if compiled.def.ctrl.is_some() {
-                        existing.def.ctrl = compiled.def.ctrl.clone();
-                    }
-                    if compiled.def.juggle.is_some() {
-                        existing.def.juggle = compiled.def.juggle;
-                    }
-                    existing
-                        .def
-                        .params
-                        .entries
-                        .extend(compiled.def.params.entries.clone());
-                    existing
-                        .controllers
-                        .extend(compiled.controllers.iter().cloned());
-                }
-                // Positive StateDefs are not replaced by later files.
+                // File boundaries and negative-state merging are handled
+                // by CnsFile::merge_file before bytecode compilation. Any
+                // remaining duplicate is therefore first-definition-wins.
                 std::collections::hash_map::Entry::Occupied(_) => {}
             }
         }
