@@ -77,10 +77,7 @@ pub fn parse_cmd(text: &str) -> Vec<CommandDef> {
                 name,
                 tokens,
                 time,
-                step_time: section
-                    .get("step.time")
-                    .map(atoi)
-                    .unwrap_or(time),
+                step_time: section.get("step.time").map(atoi).unwrap_or(time),
                 buffer_time: atoi(section.get("buffer.time").unwrap_or("1")),
             })
         })
