@@ -243,7 +243,8 @@ impl LoadedChar {
         let def = CharDef::parse(text);
         let data_dir = find_data_dir(dir);
         // Next to the `.def` first, then the shared `data/` directory.
-        let resolve = |name: &str| resolve_search_file(name, &[dir, Path::new(""), &data_dir], None);
+        let resolve =
+            |name: &str| resolve_search_file(name, &[dir, Path::new(""), &data_dir], None);
 
         let mut constants: BTreeMap<String, f32> = BTreeMap::new();
         let const_path = data_dir.join("common.const");
