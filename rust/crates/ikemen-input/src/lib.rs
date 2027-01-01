@@ -46,8 +46,12 @@ pub fn parse_cmd(text: &str) -> Vec<CommandDef> {
 /// game converts them to forward/back relative to that fighter's facing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PadState {
+    /// Screen-relative horizontal directions (MUGEN L/R).
     pub left: bool,
     pub right: bool,
+    /// Facing-relative directions (MUGEN B/F), populated by the game.
+    pub back: bool,
+    pub forward: bool,
     pub up: bool,
     pub down: bool,
     pub a: bool,
@@ -77,14 +81,20 @@ pub fn token_held(tok: &str, pad: &PadState) -> bool {
         "d" => pad.d,
         "w" => pad.w,
         "m" | "menu" => pad.m,
-        "F" => pad.right,
-        "B" => pad.left,
+        "F" => pad.forward,
+        "B" => pad.back,
+        "L" => pad.left,
+        "R" => pad.right,
         "U" => pad.up,
         "D" => pad.down,
-        "DF" => pad.down && pad.right,
-        "DB" => pad.down && pad.left,
-        "UF" => pad.up && pad.right,
-        "UB" => pad.up && pad.left,
+        "DF" => pad.down && pad.forward,
+        "DB" => pad.down && pad.back,
+        "UF" => pad.up && pad.forward,
+        "UB" => pad.up && pad.back,
+        "DL" => pad.down && pad.left,
+        "DR" => pad.down && pad.right,
+        "UL" => pad.up && pad.left,
+        "UR" => pad.up && pad.right,
         "N" => !pad.left && !pad.right && !pad.up && !pad.down,
         _ => false,
     }
@@ -147,7 +157,7 @@ impl CommandBuffer {
         if self.frames.len() < 3 {
             return false;
         }
-        let held = |pad: &PadState| if forward { pad.right } else { pad.left };
+        let held = |pad: &PadState| if forward { pad.forward } else { pad.back };
         let last = self.frames.len() - 1;
         if !held(&self.frames[last]) || held(&self.frames[last - 1]) {
             return false;
@@ -254,11 +264,11 @@ time = 15
             ..PadState::default()
         });
         buf.push(PadState {
-            right: true,
+            forward: true,
             ..PadState::default()
         });
         buf.push(PadState {
-            right: true,
+            forward: true,
             a: true,
             ..PadState::default()
         });
