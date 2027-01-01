@@ -1569,7 +1569,12 @@ impl Sim {
     /// Common state `-1` runs every tick before the current state
     /// (`Char.actionRun` in `char.go`). A `ChangeState` from it applies before
     /// the current state's controllers run.
-    fn run_common_state(&mut self, i: usize, common_no: i32, during_hitpause: bool) -> Result<(), EvalError> {
+    fn run_common_state(
+        &mut self,
+        i: usize,
+        common_no: i32,
+        during_hitpause: bool,
+    ) -> Result<(), EvalError> {
         let state = self.state_table_for(i).states.get(&common_no).cloned();
         let Some(state) = state else {
             return Ok(());
@@ -1657,11 +1662,19 @@ impl Sim {
                 if !ready {
                     continue;
                 }
-                let enemy = if i == 0 { self.chars.get(1) } else { self.chars.first() };
+                let enemy = if i == 0 {
+                    self.chars.get(1)
+                } else {
+                    self.chars.first()
+                };
                 if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
                     continue;
                 }
-                self.chars[i].state.ps[n] = if ctrl.persistent == 0 { i32::MAX } else { ctrl.persistent };
+                self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
+                    i32::MAX
+                } else {
+                    ctrl.persistent
+                };
                 let result = if ctrl.name.starts_with("target") {
                     run_target_controller(ctrl, &mut self.chars, i)
                 } else {
