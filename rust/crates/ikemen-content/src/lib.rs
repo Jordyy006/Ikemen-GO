@@ -465,10 +465,16 @@ impl ScreenpackDef {
         let doc = IniDocument::parse(&text);
         let files = doc.section("files");
         let motif_dir = system_def.parent().unwrap_or_else(|| Path::new("."));
-        let select_name = files.and_then(|s| s.get("select")).map(unquote)
-            .filter(|s| !s.is_empty()).unwrap_or_else(|| "select.def".to_string());
-        let fight_name = files.and_then(|s| s.get("fight")).map(unquote)
-            .filter(|s| !s.is_empty()).unwrap_or_else(|| "fight.def".to_string());
+        let select_name = files
+            .and_then(|s| s.get("select"))
+            .map(unquote)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "select.def".to_string());
+        let fight_name = files
+            .and_then(|s| s.get("fight"))
+            .map(unquote)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "fight.def".to_string());
         let select_def = resolve_screenpack_file(motif_dir, &select_name);
         let fight_def = resolve_screenpack_file(motif_dir, &fight_name);
         let select_text = read_text(&select_def)?;
@@ -482,17 +488,25 @@ impl ScreenpackDef {
         })
     }
 
-
     /// Resolves a selected character entry using the select.def directory.
     pub fn character_path(&self, index: usize) -> Option<PathBuf> {
         let entry = self.characters.get(index)?;
-        Some(resolve_screenpack_file(self.select_def.parent().unwrap_or_else(|| Path::new(".")), &entry.definition))
+        Some(resolve_screenpack_file(
+            self.select_def.parent().unwrap_or_else(|| Path::new(".")),
+            &entry.definition,
+        ))
     }
 
     /// Resolves and loads a stage from the screenpack's ordered stage list.
     pub fn load_stage(&self, index: usize) -> Result<Stage, ContentError> {
-        let entry = self.stages.get(index).ok_or_else(|| ContentError::Io(format!("stage index {index} is out of range")))?;
-        let path = resolve_screenpack_file(self.select_def.parent().unwrap_or_else(|| Path::new(".")), &entry.definition);
+        let entry = self
+            .stages
+            .get(index)
+            .ok_or_else(|| ContentError::Io(format!("stage index {index} is out of range")))?;
+        let path = resolve_screenpack_file(
+            self.select_def.parent().unwrap_or_else(|| Path::new(".")),
+            &entry.definition,
+        );
         Stage::load(&path)
     }
 }
@@ -505,21 +519,33 @@ pub fn parse_select_def(text: &str) -> (Vec<SelectCharEntry>, Vec<SelectStageEnt
     let mut stages = Vec::new();
     for raw in text.lines() {
         let line = raw.split(';').next().unwrap_or("").trim();
-        if line.is_empty() { continue; }
+        if line.is_empty() {
+            continue;
+        }
         if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len()-1].trim().to_ascii_lowercase();
+            section = line[1..line.len() - 1].trim().to_ascii_lowercase();
             continue;
         }
         let target_chars = section == "characters";
         let target_stages = section == "extrastages" || section == "stages";
-        if !target_chars && !target_stages { continue; }
+        if !target_chars && !target_stages {
+            continue;
+        }
         let mut parts = line.split(',').map(|part| unquote(part.trim()));
-        let Some(definition) = parts.next().filter(|part| !part.is_empty()) else { continue; };
+        let Some(definition) = parts.next().filter(|part| !part.is_empty()) else {
+            continue;
+        };
         let options = parts.filter(|part| !part.is_empty()).collect();
         if target_chars {
-            characters.push(SelectCharEntry { definition, options });
+            characters.push(SelectCharEntry {
+                definition,
+                options,
+            });
         } else {
-            stages.push(SelectStageEntry { definition, options });
+            stages.push(SelectStageEntry {
+                definition,
+                options,
+            });
         }
     }
     (characters, stages)
@@ -568,8 +594,11 @@ impl Stage {
 
         let sff = match spr_name {
             Some(name) => Some(
-                Sff::open(&read_bytes(&resolve_screenpack_file(dir, &name))?, SffKind::Stage)
-                    .map_err(|e| ContentError::Sff(e.to_string()))?,
+                Sff::open(
+                    &read_bytes(&resolve_screenpack_file(dir, &name))?,
+                    SffKind::Stage,
+                )
+                .map_err(|e| ContentError::Sff(e.to_string()))?,
             ),
             None => None,
         };
@@ -713,7 +742,6 @@ mod real_def_tests {
     }
 }
 
-
 #[cfg(test)]
 mod screenpack_tests {
     use super::*;
@@ -724,7 +752,13 @@ mod screenpack_tests {
         let (chars, stages) = parse_select_def(
             "[Characters]\nkfm/kfm.def, stage=stages/dojo.def, order=1\nother.def\n[ExtraStages]\nstages/dojo.def, order=2\n",
         );
-        assert_eq!(chars.iter().map(|e| e.definition.as_str()).collect::<Vec<_>>(), vec!["kfm/kfm.def", "other.def"]);
+        assert_eq!(
+            chars
+                .iter()
+                .map(|e| e.definition.as_str())
+                .collect::<Vec<_>>(),
+            vec!["kfm/kfm.def", "other.def"]
+        );
         assert_eq!(chars[0].options, vec!["stage=stages/dojo.def", "order=1"]);
         assert_eq!(stages[0].definition, "stages/dojo.def");
         assert_eq!(stages[0].options, vec!["order=2"]);
@@ -739,9 +773,17 @@ mod screenpack_tests {
             N.fetch_add(1, Ordering::SeqCst)
         ));
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("system.def"), "[Files]\nselect = custom/select.def\nfight = custom/fight.def\n").unwrap();
+        fs::write(
+            dir.join("system.def"),
+            "[Files]\nselect = custom/select.def\nfight = custom/fight.def\n",
+        )
+        .unwrap();
         fs::create_dir_all(dir.join("custom")).unwrap();
-        fs::write(dir.join("custom/select.def"), "[Characters]\nkfm.def\n[ExtraStages]\nstages/castle.def\n").unwrap();
+        fs::write(
+            dir.join("custom/select.def"),
+            "[Characters]\nkfm.def\n[ExtraStages]\nstages/castle.def\n",
+        )
+        .unwrap();
         fs::write(dir.join("custom/fight.def"), "[Files]\n").unwrap();
         fs::create_dir_all(dir.join("custom/stages")).unwrap();
         fs::write(dir.join("custom/stages/castle.def"), "[StageInfo]\nname = Castle\nauthor = Test\n").unwrap();
