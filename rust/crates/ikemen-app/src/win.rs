@@ -95,6 +95,7 @@ pub fn run(mut game: Game) -> Result<()> {
         let step = Duration::from_nanos(1_000_000_000 / 60);
         let mut next = Instant::now();
         let mut msg = MSG::default();
+        let mut reset_was_down = false;
         loop {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
@@ -150,10 +151,12 @@ pub fn run(mut game: Game) -> Result<()> {
                 w: down(VIRTUAL_KEY(0xDD)),
                 ..PadState::default()
             };
+            let reset_down = down(VK_F1);
             let input = Input {
                 players: [p1, p2],
-                reset: down(VK_F1),
+                reset: reset_down && !reset_was_down,
             };
+            reset_was_down = reset_down;
             if let Err(e) = game.tick(input) {
                 eprintln!("{e}");
                 return Err(Error::from(E_FAIL));
