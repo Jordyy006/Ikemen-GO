@@ -347,6 +347,43 @@ Clsn2: 1
     }
 
     #[test]
+    fn starts_from_screenpack_character_and_stage_indices() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ikemen-screenpack-game-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let chars_dir = dir.join("chars");
+        let p1 = write_char(&chars_dir, "p1");
+        let p2 = write_char(&chars_dir, "p2");
+        fs::write(
+            dir.join("system.def"),
+            "[Files]\nselect = select.def\nfight = fight.def\n",
+        )
+        .unwrap();
+        fs::write(dir.join("fight.def"), "[Files]\n").unwrap();
+        fs::write(
+            dir.join("select.def"),
+            "[Characters]\nchars/p1.def\nchars/p2.def\n[ExtraStages]\nstages/test.def\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.join("stages")).unwrap();
+        fs::write(
+            dir.join("stages/test.def"),
+            "[StageInfo]\nname = Screenpack Test\n",
+        )
+        .unwrap();
+
+        let game = Game::from_screenpack(&dir.join("system.def"), 0, 1, Some(0)).unwrap();
+        assert_eq!(game.sim.chars.len(), 2);
+        assert_eq!(game.stage.as_ref().unwrap().name, "Screenpack Test");
+        let _ = fs::remove_file(p1);
+        let _ = fs::remove_file(p2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn refuses_to_start_without_character_defs() {
         assert!(Game::new(&[]).is_err());
     }
