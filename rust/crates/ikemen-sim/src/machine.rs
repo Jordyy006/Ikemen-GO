@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use ikemen_air::{frame_at, frame_index_at, AnimFrame, AnimationTable};
-use ikemen_state::{CharState, Entity, EntityKind, GameState, HitDefRun, RoundState};
+use ikemen_state::{CharState, Entity, EntityKind, GameState, HitDefRun, MoveType, RoundState};
 use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, Physics, StateDef, StateType};
 use thiserror::Error;
@@ -1710,7 +1710,7 @@ impl Sim {
                     && enemy.hitdef.is_some()
                     && (enemy.pos[0] - ch.pos[0]).abs() <= 100.0
             });
-        if back && enemy_attacking && ch.state.move_type == crate::state_type::MoveType::I {
+        if back && enemy_attacking && ch.state.move_type == MoveType::I {
             self.chars[i].pending_state = Some(120);
             return;
         }
