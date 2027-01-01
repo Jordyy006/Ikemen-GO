@@ -343,13 +343,8 @@ impl CommandBuffer {
                         matched = false;
                         break;
                     }
-                    if token_matches_at(&def.tokens[token_index - 1], &self.frames, candidate) {
-                        last_match = candidate;
-                        token_index -= 1;
-                    } else {
-                        matched = false;
-                        break;
-                    }
+                    last_match = candidate;
+                    token_index -= 1;
                 } else {
                     let min_step = last_match.saturating_sub(step_window);
                     let min_candidate = min_index.max(min_step);
