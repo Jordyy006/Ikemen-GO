@@ -1,6 +1,7 @@
 //! Provisional test window: character and stage assets are loaded from `.def`
-//! files, while match defaults and the simplified input/render loop remain
-//! temporary until the full screenpack runtime is ported.
+//! files. The provisional window now routes both players through independent
+//! M.U.G.E.N command buffers and character states; full screenpack menus and
+//! complete engine parity remain future work.
 //!
 //! Usage: `ikemen-app <p1.def> <p2.def> [stage.def]`
 
