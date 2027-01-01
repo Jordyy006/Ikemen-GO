@@ -99,6 +99,23 @@ fn parses_strings_calls_and_unary_ops() {
 }
 
 #[test]
+fn parses_leading_and_trailing_dot_floats() {
+    assert_eq!(parse_expression(".85").unwrap(), Expr::Float(0.85));
+    assert_eq!(parse_expression("1.").unwrap(), Expr::Float(1.0));
+    assert_eq!(
+        parse_expression("x = -.5").unwrap(),
+        Expr::Binary {
+            op: BinOp::Eq,
+            left: Box::new(Expr::Ident("x".into())),
+            right: Box::new(Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: Box::new(Expr::Float(0.5)),
+            }),
+        }
+    );
+}
+
+#[test]
 fn reports_expression_errors() {
     assert_eq!(parse_expression("").err(), Some(ExprError::Empty));
     assert_eq!(

@@ -137,13 +137,15 @@ fn tokenize(input: &str) -> Result<Vec<Token>, ExprError> {
             i += 1;
             continue;
         }
-        if c.is_ascii_digit() {
+        let starts_dot = c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit();
+        if c.is_ascii_digit() || starts_dot {
             let start = i;
             let mut is_float = false;
             while i < chars.len() && chars[i].is_ascii_digit() {
                 i += 1;
             }
-            if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+            // M.U.G.E.N accepts `.85` and `1.` as floats.
+            if i < chars.len() && chars[i] == '.' {
                 is_float = true;
                 i += 1;
                 while i < chars.len() && chars[i].is_ascii_digit() {
