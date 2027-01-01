@@ -492,7 +492,16 @@ type d3dModelVertex struct {
 	Outline  [4]float32
 }
 
+// 3D model rendering in D3D11 is experimental (skinning/IBL incomplete):
+// opt-in only. Without IKEMEN_D3D11_MODELS=1 the backend behaves exactly like
+// before the model pipeline was added (2D only, IsModelEnabled() == false).
+var d3d11ModelsEnabled = os.Getenv("IKEMEN_D3D11_MODELS") != ""
+
 func (r *Renderer_D3D11) initModelPipeline() {
+	if !d3d11ModelsEnabled {
+		LogMessage("[D3D11] 3D models disabled (experimental: set IKEMEN_D3D11_MODELS=1 to enable)")
+		return
+	}
 	var vsBytes, psBytes []byte
 	var err error
 	for _, ver := range []string{"5_0", "4_0"} {
