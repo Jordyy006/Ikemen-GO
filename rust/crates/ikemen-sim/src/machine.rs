@@ -2145,20 +2145,26 @@ impl Sim {
                     StateType::C => (5001, hd.ground_velocity),
                     _ => (5000, hd.ground_velocity),
                 };
+                {
+                    let def = &mut self.chars[d];
+                    def.life = def.life.saturating_sub(hd.damage);
+                    def.state.prev_no = def.state.no;
+                    def.state.no = hit_state;
+                    def.state.time = 0;
+                    def.state.ps.clear();
+                    def.hitdef = None;
+                    def.last_hit_attr = hd.attr.clone();
+                }
+                // Apply the actual get-hit StateDef (move type, physics,
+                // animation and ctrl) instead of only changing the state number.
+                if let Err(error) = self.enter_state(d) {
+                    self.warnings.insert(error.to_string());
+                }
                 let def = &mut self.chars[d];
-                def.life = def.life.saturating_sub(hd.damage);
-                def.state.prev_no = def.state.no;
-                def.state.no = hit_state;
-                def.state.time = 0;
-                def.state.ps.clear();
-                def.anim_no = hit_state;
-                def.anim_time = 0;
                 def.vel = [facing * def.facing * hit_vel[0], hit_vel[1]];
                 def.hit_vel = def.vel;
-                def.hitdef = None;
                 def.hitstun = hd.hittime;
                 def.hitpause = hd.pause_defender;
-                def.last_hit_attr = hd.attr.clone();
                 break;
             }
         }
