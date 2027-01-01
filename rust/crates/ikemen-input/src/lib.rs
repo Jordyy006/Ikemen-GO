@@ -345,9 +345,9 @@ time = 15
     fn detects_double_tap_forward_and_back() {
         let mut buf = CommandBuffer::new(30);
         buf.push(PadState::default());
-        buf.push(PadState { right: true, ..PadState::default() });
+        buf.push(PadState { forward: true, ..PadState::default() });
         buf.push(PadState::default());
-        buf.push(PadState { right: true, ..PadState::default() });
+        buf.push(PadState { forward: true, ..PadState::default() });
         assert!(buf.double_tap_forward(10));
         assert!(!buf.double_tap_back(10));
     }
