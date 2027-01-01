@@ -589,7 +589,8 @@ mod real_def_tests {
             "[Files]\ncns = kfm.cns\nst = kfm.cns\nst1 = extra.cns\nstcommon = common1.cns\nsprite = kfm.sff\n",
         );
         assert_eq!(def.sff.as_deref(), Some("kfm.sff"));
-        assert_eq!(def.cns, vec!["kfm.cns", "extra.cns", "common1.cns"]);
+        assert_eq!(def.cns, vec!["kfm.cns", "extra.cns"]);
+        assert_eq!(def.stcommon, vec!["common1.cns"]);
     }
 
     #[test]
