@@ -1,5 +1,6 @@
-//! Test window scene: characters and stage are loaded from `.def` files,
-//! nothing is hardcoded anymore.
+//! Provisional test window: character and stage assets are loaded from `.def`
+//! files, while match defaults and the simplified input/render loop remain
+//! temporary until the full screenpack runtime is ported.
 //!
 //! Usage: `ikemen-app <p1.def> <p2.def> [stage.def]`
 
