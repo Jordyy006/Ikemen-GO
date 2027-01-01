@@ -458,15 +458,15 @@ Clsn2: 1
         .unwrap();
         fs::write(
             dir.join("data/stages/test.def"),
-            "[Info]\nname = Screenpack Test\n[PlayerInfo]\np1startx = -95\np1starty = 7\np1facing = 1\np2startx = 115\np2starty = -4\np2facing = -1\n",
+            "[Info]\nname = Screenpack Test\n[StageInfo]\nlocalcoord = 640, 480\n[PlayerInfo]\np1startx = -95\np1starty = 7\np1facing = 1\np2startx = 115\np2starty = -4\np2facing = -1\n",
         )
         .unwrap();
 
         let mut game = Game::from_screenpack(&dir.join("system.def"), 0, 1, Some(0)).unwrap();
         assert_eq!(game.sim.chars.len(), 2);
         assert_eq!(game.stage.as_ref().unwrap().name, "Screenpack Test");
-        assert_eq!(game.sim.chars[0].pos, [-95.0, 7.0]);
-        assert_eq!(game.sim.chars[1].pos, [115.0, -4.0]);
+        assert_eq!(game.sim.chars[0].pos, [-47.5, 3.5]);
+        assert_eq!(game.sim.chars[1].pos, [57.5, -2.0]);
         assert_eq!(game.sim.chars[0].facing, 1.0);
         assert_eq!(game.sim.chars[1].facing, -1.0);
 
