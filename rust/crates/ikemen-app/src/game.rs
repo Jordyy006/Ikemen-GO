@@ -188,10 +188,14 @@ impl Game {
         // Draw stage back layers before the fighters. If the stage contains a
         // drawable back layer, do not paint the demo's solid ground over it.
         let has_stage_backdrop = self.stage.as_ref().is_some_and(|stage| {
-            stage
-                .layers
-                .iter()
-                .any(|layer| layer.layer_no == 0 && layer.sprite.is_some())
+            stage.sff.as_ref().is_some_and(|sff| {
+                stage.layers.iter().any(|layer| {
+                    layer.layer_no == 0
+                        && layer
+                            .sprite
+                            .is_some_and(|(group, number)| sff.sprite(group, number).is_some())
+                })
+            })
         });
         if let Some(stage) = &self.stage {
             draw_stage_layers(c, stage, self.sim.camera.x, 0);
