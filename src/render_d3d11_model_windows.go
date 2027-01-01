@@ -651,6 +651,11 @@ func (r *Renderer_D3D11) releaseModelPipeline() {
 // createModelDepth (re)creates the depth-stencil target attached to the
 // internal render target. Models are depth tested; sprites never are.
 func (r *Renderer_D3D11) createModelDepth(width, height int32) {
+	// Without the model pipeline there is no depth-stencil state to disable
+	// depth testing for the 2D sprites, so never attach a depth buffer.
+	if !r.modelReady {
+		return
+	}
 	d3dRelease(r.modelDSV)
 	r.modelDSV = nil
 	d3dRelease(r.modelDepthTex)
