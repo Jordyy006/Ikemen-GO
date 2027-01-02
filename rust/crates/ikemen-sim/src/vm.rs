@@ -142,15 +142,18 @@ pub fn run_with_redirects(
                 }
 
                 let target_index = match kind {
-                    RedirectKind::Player => {
-                        usize::try_from(arg(0, 1) - 1).ok().filter(|index| *index < redirects.chars.len())
-                    }
-                    RedirectKind::PlayerIndex => {
-                        usize::try_from(arg(0, -1)).ok().filter(|index| *index < redirects.chars.len())
-                    }
+                    RedirectKind::Player => usize::try_from(arg(0, 1) - 1)
+                        .ok()
+                        .filter(|index| *index < redirects.chars.len()),
+                    RedirectKind::PlayerIndex => usize::try_from(arg(0, -1))
+                        .ok()
+                        .filter(|index| *index < redirects.chars.len()),
                     RedirectKind::PlayerId => {
                         let id = arg(0, -1);
-                        redirects.chars.iter().position(|candidate| candidate.player_id == Some(id))
+                        redirects
+                            .chars
+                            .iter()
+                            .position(|candidate| candidate.player_id == Some(id))
                     }
                     RedirectKind::Target => {
                         let wanted_id = arg(0, -1);
