@@ -110,7 +110,7 @@ pub fn run_with_redirects(
                         usize::try_from(arg(1, 0)).ok()
                     } else {
                         usize::try_from(arg(0, 0) - 1).ok()
-                    }
+                    };
                     let Some(wanted_index) = wanted_index else {
                         stack.push(Value::Int(0));
                         pc += 1;
