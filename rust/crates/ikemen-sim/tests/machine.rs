@@ -375,7 +375,7 @@ anim = 5100
 #[test]
 fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
     let cns = combat_cns().replace(
-        "damage = 30, 10\\ntrigger1 = time = 0",
+        "damage = 30, 10\ntrigger1 = time = 0",
         "damage = 30, var(3) + 5\ntrigger1 = time = 0\n[State 200, contact]\ntype = VarSet\nv = 4\nvalue = 1\ntrigger1 = movecontact\n[State 200, hit]\ntype = VarSet\nv = 5\nvalue = 1\ntrigger1 = movehit\n[State 200, guarded]\ntype = VarSet\nv = 6\nvalue = 1\ntrigger1 = moveguarded",
     );
     let table = compiled(&cns);
