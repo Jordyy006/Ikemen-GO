@@ -904,6 +904,24 @@ impl ZssCompiler {
         if trimmed.is_empty() {
             return Expr::Int(1);
         }
+        // `GO const(...)` refers to the gofx pack (animations called from
+        // gofx.def); the pack is not loaded yet, strip the prefix so the
+        // expression parses and the missing pack stays a load-time gap.
+        let go_prefix = trimmed
+            .split_once(char::is_whitespace)
+            .map(|(head, _)| head)
+            .filter(|head| head.eq_ignore_ascii_case("GO"));
+        let trimmed = match go_prefix {
+            Some(_) => trimmed
+                .split_once(char::is_whitespace)
+                .map(|(_, rest)| rest)
+                .unwrap_or("")
+                .trim(),
+            None => trimmed,
+        };
+        if trimmed.is_empty() {
+            return Expr::Int(1);
+        }
         // ZSS allows assignments inside conditions (`if sysVar(0) := ...`).
         let zss = trimmed.replace(":=", "=");
         let normalized = normalize_expr(&zss);

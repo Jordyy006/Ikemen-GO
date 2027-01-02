@@ -46,6 +46,35 @@ fn compiles_real_common1_zss_with_functions() {
 }
 
 #[test]
+fn all_common_states_files_compile() {
+    let constants = parse_constants(&data("common.const"));
+    let mut zss = ZssCompiler::new();
+    let names = [
+        "functions.zss",
+        "action.zss",
+        "demo.zss",
+        "dizzy.zss",
+        "guardbreak.zss",
+        "score.zss",
+        "system.zss",
+        "tag.zss",
+        "training.zss",
+    ];
+    for name in names {
+        let text = data(name);
+        let start = zss.warnings.len();
+        zss.compile_file(&text, &constants)
+            .unwrap_or_else(|e| panic!("{name} failed: {e}"));
+        let added: Vec<String> = zss.warnings[start..].to_vec();
+        eprintln!(
+            "{name}: {} warnings {:?}",
+            added.len(),
+            &added[..added.len().min(4)]
+        );
+    }
+}
+
+#[test]
 fn resolves_all_const_statedefs_in_real_common_files() {
     let constants = parse_constants(&data("common.const"));
     let mut zss = ZssCompiler::new();
