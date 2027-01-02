@@ -1471,6 +1471,9 @@ impl Sim {
         if self.chars[idx].player_id.is_none() {
             self.chars[idx].player_id = Some(idx as i32);
         }
+        if self.chars[idx].team_side.is_none() {
+            self.chars[idx].team_side = Some((idx % 2) as i32);
+        }
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
         idx
@@ -1491,6 +1494,9 @@ impl Sim {
         let idx = self.chars.len() - 1;
         if self.chars[idx].player_id.is_none() {
             self.chars[idx].player_id = Some(idx as i32);
+        }
+        if self.chars[idx].team_side.is_none() {
+            self.chars[idx].team_side = Some((idx % 2) as i32);
         }
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
