@@ -1624,3 +1624,22 @@ fn hitvelset_restores_hit_velocity_and_target_id_minus_one_means_all() {
     assert_eq!(sim.chars[0].vel, [-2.0, -4.0]);
     assert!(sim.chars[1].life < 100);
 }
+
+#[test]
+fn hitdef_guard_damage_accepts_runtime_expressions() {
+    let table = compiled(
+        "[Statedef 200]\ntype = S\n[State 200, hit]\ntype = HitDef\ndamage = 30, var(3) + 5\ntrigger1 = 1\n",
+    );
+    let state = table.get(200).expect("attack state");
+    let hitdef = state
+        .controllers
+        .iter()
+        .find(|controller| controller.name == "hitdef")
+        .expect("HitDef controller");
+    let damage = hitdef.params_csv.get("damage").expect("CSV damage params");
+    assert_eq!(damage.len(), 2);
+
+    let mut attacker = CharState::default();
+    attacker.vars[3] = 17;
+    assert_eq!(vm::run(&damage[1], &attacker).unwrap().as_i32(), 22);
+}
