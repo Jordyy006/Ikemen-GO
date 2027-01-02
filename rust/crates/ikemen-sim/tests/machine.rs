@@ -372,6 +372,58 @@ anim = 5100
 }
 
 #[test]
+fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
+    let cns = combat_cns().replace("damage = 30, 10", "damage = 30, var(3) + 5");
+    let table = compiled(&cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+
+    // A guarded collision must use the evaluated second damage component.
+    let mut guarded = Sim::new(table.clone());
+    guarded.anims = anims.clone();
+    let mut attacker = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    attacker.vars[3] = 17;
+    guarded.add_char(attacker);
+    let defender = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        guarding: true,
+        ..CharState::default()
+    };
+    let guarded_index = guarded.add_char(defender);
+    for _ in 0..3 {
+        guarded.tick().unwrap();
+    }
+    assert_eq!(guarded.chars[guarded_index].life, 78);
+
+    // The same HitDef must still use the first component for an ordinary hit.
+    let mut normal = Sim::new(table);
+    normal.anims = anims;
+    let mut attacker = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    attacker.vars[3] = 17;
+    normal.add_char(attacker);
+    let defender = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let normal_index = normal.add_char(defender);
+    for _ in 0..3 {
+        normal.tick().unwrap();
+    }
+    assert_eq!(normal.chars[normal_index].life, 70);
+}
+
+#[test]
 fn knockback_falls_and_enters_common_ground_impact_state() {
     let table = compiled(hitfall_cns());
     let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
