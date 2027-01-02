@@ -1805,6 +1805,9 @@ let redirects = vm::RedirectContext {
     root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
     p2: enemy,
     state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
+                chars: &self.chars,
+                entities: &self.entities,
+                current_index: Some(i),
 };
 if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                 continue;
@@ -1874,6 +1877,9 @@ let redirects = vm::RedirectContext {
     root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
     p2: enemy,
     state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
+                chars: &self.chars,
+                entities: &self.entities,
+                current_index: Some(i),
 };
 if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
@@ -2006,6 +2012,9 @@ let redirects = vm::RedirectContext {
     root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
     p2: enemy,
     state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
+                chars: &self.chars,
+                entities: &self.entities,
+                current_index: Some(i),
 };
 if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
@@ -2338,6 +2347,9 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                         root: Some(&self.chars[owner]),
                         p2: if owner == 0 { self.chars.get(1) } else { self.chars.first() },
                         state_owner: Some(&self.chars[owner]),
+                        chars: &self.chars,
+                        entities: &self.entities,
+                        current_index: Some(owner),
                     };
                     if check_triggers(ctrl, &ch, &redirects, &mut self.warnings) {
                         let _ = apply(ctrl, &mut ch);
