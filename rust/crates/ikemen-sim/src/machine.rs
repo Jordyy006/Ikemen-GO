@@ -2342,11 +2342,12 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     if ctrl.name.starts_with("target") {
                         continue;
                     }
+                    let root_index = self.chars[owner].root_index.unwrap_or(owner);
                     let redirects = vm::RedirectContext {
                         parent: Some(&self.chars[owner]),
-                        root: Some(&self.chars[owner]),
+                        root: self.chars.get(root_index),
                         p2: if owner == 0 { self.chars.get(1) } else { self.chars.first() },
-                        state_owner: Some(&self.chars[owner]),
+                        state_owner: self.chars.get(root_index),
                         chars: &self.chars,
                         entities: &self.entities,
                         current_index: Some(owner),
