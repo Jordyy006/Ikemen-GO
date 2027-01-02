@@ -651,12 +651,14 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "hitdef" => {
             let damage = param_i32(ctrl, "damage", ch)?.unwrap_or(0);
-            let guard_damage = ctrl
-                .raw_params
-                .get("damage")
-                .and_then(|raw| raw.split(',').nth(1))
-                .and_then(|s| s.trim().parse::<i32>().ok())
-                .unwrap_or(0);
+            // The second damage component is an expression too (not a
+            // literal-only CSV field). Evaluate its compiled form so values
+            // such as `var(3)` and `ifelse(...)` behave like the first
+            // component and are evaluated in the attacker's state context.
+            let guard_damage = match ctrl.params_csv.get("damage").map(Vec::as_slice) {
+                Some([_, guard]) => vm::run(guard, ch)?.as_i32(),
+                _ => 0,
+            };
             let hittime = param_i32(ctrl, "hittime", ch)?.unwrap_or(12).max(0);
             let mut pauses = [3i32, 3i32];
             if let Some(raw) = ctrl.raw_params.get("pausetime") {
