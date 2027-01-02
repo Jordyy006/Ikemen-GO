@@ -428,7 +428,9 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
         ..CharState::default()
     };
     let normal_index = normal.add_char(defender);
-    for _ in 0..6 {
+    // A normal hit has 3 ticks of attacker hitpause, one more than the guard
+    // hitpause, so contact triggers become observable one tick later.
+    for _ in 0..7 {
         normal.tick().unwrap();
     }
     assert_eq!(normal.chars[normal_index].life, 70);
@@ -437,7 +439,7 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
     assert_eq!(normal.chars[normal_attacker].hit_count, 1);
     assert_eq!(normal.chars[normal_attacker].uniq_hit_count, 1);
     assert_eq!(normal.chars[normal_attacker].targets.len(), 1);
-    assert_eq!(normal.chars[normal_attacker].vars[4], 1);
+    assert_eq!(normal.chars[normal_attacker].vars[10], 1);
     assert_eq!(normal.chars[normal_attacker].vars[11], 1);
     assert_eq!(normal.chars[normal_attacker].vars[12], 0);
 }

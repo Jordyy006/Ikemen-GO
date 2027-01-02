@@ -226,8 +226,10 @@ impl Game {
             hits.sort();
             hits.dedup();
             let ch = &mut self.sim.chars[index];
+            ch.guarding = hits
+                .iter()
+                .any(|command| command.eq_ignore_ascii_case("holdback"));
             ch.commands = hits;
-            ch.guarding = pad.back && !pad.forward;
         }
         let known = self.sim.warnings.len();
         self.sim.tick().map_err(|e| format!("sim: {e:?}"))?;
@@ -241,58 +243,20 @@ impl Game {
         let c = &mut self.canvas;
         c.clear([24, 28, 40, 255]);
 
-        // Draw stage back layers before the fighters. If the stage contains a
-        // drawable back layer, do not paint the demo's solid ground over it.
-        let has_stage_backdrop = self.stage.as_ref().is_some_and(|stage| {
-            stage.sff.as_ref().is_some_and(|sff| {
-                stage.layers.iter().any(|layer| {
-                    layer.layer_no == 0
-                        && layer
-                            .sprite
-                            .is_some_and(|(group, number)| sff.sprite(group, number).is_some())
-                })
-            })
-        });
+        // Draw stage back layers before the fighters.
         if let Some(stage) = &self.stage {
             draw_stage_layers(c, stage, self.sim.camera.x, 0);
         }
 
-        if !has_stage_backdrop {
-            rect(
-                c,
-                0,
-                GROUND,
-                WIDTH as i32,
-                HEIGHT as i32 - GROUND,
-                [60, 50, 40, 255],
-            );
-        }
-
+        // Fighters are drawn strictly from their SFF/AIR data; no placeholder
+        // rectangles or hardcoded HUD are painted.
         for (i, ch) in self.sim.chars.iter().enumerate() {
             let x = WIDTH as i32 / 2 + (ch.pos[0] - self.sim.camera.x) as i32;
             let y = GROUND + ch.pos[1] as i32;
             let anims = self.sim.char_anims[i].as_ref().unwrap_or(&self.sim.anims);
-            let drawn = self.sffs[i].as_ref().is_some_and(|sff| {
-                c.draw_anim_frame(sff, anims, ch.anim_no, ch.anim_time, x, y, ch.facing < 0.0)
-            });
-            if !drawn {
-                let body = if ch.hitstun > 0 {
-                    [240, 240, 240, 255]
-                } else if i == 0 {
-                    [70, 140, 230, 255]
-                } else {
-                    [230, 90, 80, 255]
-                };
-                rect(c, x - 16, y - 60, 32, 60, body);
-                if ch.state.no == 200 {
-                    let fist = if ch.facing < 0.0 { x - 48 } else { x + 10 };
-                    rect(c, fist, y - 50, 38, 15, body);
-                }
+            if let Some(sff) = self.sffs[i].as_ref() {
+                c.draw_anim_frame(sff, anims, ch.anim_no, ch.anim_time, x, y, ch.facing < 0.0);
             }
-            let bar = 130 * ch.life.clamp(0, LIFE) / LIFE;
-            let left = if i == 0 { 10 } else { WIDTH as i32 - 140 };
-            rect(c, left, 10, 130, 8, [90, 20, 20, 255]);
-            rect(c, left, 10, bar, 8, [240, 200, 40, 255]);
         }
 
         // Entities (Explod / Helper / Projectile) drawn with their owner's SFF/AIR.
@@ -356,15 +320,6 @@ fn tiled_positions(
     (first..=last)
         .map(|offset| anchor + offset * step)
         .collect()
-}
-
-fn rect(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) {
-    for py in y.max(0)..(y + h).min(c.height as i32) {
-        for px in x.max(0)..(x + w).min(c.width as i32) {
-            let i = (py as usize * c.width as usize + px as usize) * 4;
-            c.rgba[i..i + 4].copy_from_slice(&color);
-        }
-    }
 }
 
 #[cfg(test)]

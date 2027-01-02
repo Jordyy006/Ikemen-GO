@@ -85,6 +85,27 @@ pub fn eval(expr: &Expr, ch: &CharState) -> Result<Value, EvalError> {
     }
 }
 
+/// `movecontact`, `movehit`, `moveguarded`, `movereversed` are bare
+/// identifiers in CNS/ZSS triggers as well as zero-argument calls.
+fn move_contact_value(name: &str, ch: &CharState) -> Option<Value> {
+    let wanted = match name {
+        "movecontact" => 1,
+        "movehit" => 0,
+        "moveguarded" => 1,
+        "movereversed" => 2,
+        _ => return None,
+    };
+    let age = ch.move_contact_time.abs();
+    let active = (age > 0 && ch.move_contact_type != 2) as i32;
+    Some(Value::Int(match name {
+        "movecontact" => active * age,
+        "movehit" | "moveguarded" | "movereversed" => {
+            i32::from(ch.move_contact_type == wanted) * age
+        }
+        _ => 0,
+    }))
+}
+
 pub(crate) fn eval_ident(name: &str, ch: &CharState) -> Result<Value, EvalError> {
     let lower = name.to_ascii_lowercase();
     Ok(match lower.as_str() {
@@ -124,6 +145,7 @@ pub(crate) fn eval_ident(name: &str, ch: &CharState) -> Result<Value, EvalError>
         "statetype" => Value::Str(format!("{:?}", ch.state.state_type).to_ascii_lowercase()),
         "movetype" => Value::Str(format!("{:?}", ch.state.move_type).to_ascii_lowercase()),
         "s" | "c" | "a" | "i" | "h" | "l" => Value::Str(lower.clone()),
+        _ if move_contact_value(&lower, ch).is_some() => move_contact_value(&lower, ch).unwrap(),
         _ if lower.starts_with('$') => Value::Float(ch.locals.get(&lower).copied().unwrap_or(0.0)),
         _ => return Err(EvalError::UnknownIdent(name.to_string())),
     })
