@@ -245,6 +245,10 @@ pub struct CharState {
     pub dizzy_points: i32,
     /// `hitAdd` counter and `scoreAdd`.
     pub hit_count: i32,
+    /// Number of unique targets hit during the current move.
+    pub uniq_hit_count: i32,
+    /// Number of guarded contacts during the current move.
+    pub guard_count: i32,
     pub score: i32,
     /// Signed move-contact age; negative means contact occurred this frame.
     pub move_contact_time: i32,
@@ -338,6 +342,8 @@ impl Default for CharState {
             guard_points: 0,
             dizzy_points: 0,
             hit_count: 0,
+            uniq_hit_count: 0,
+            guard_count: 0,
             score: 0,
             move_contact_time: 0,
             move_contact_type: 0,
@@ -589,6 +595,8 @@ impl GameState {
                 c.guard_points,
                 c.dizzy_points,
                 c.hit_count,
+                c.uniq_hit_count,
+                c.guard_count,
                 c.score,
                 c.move_contact_time,
                 c.move_contact_type,
