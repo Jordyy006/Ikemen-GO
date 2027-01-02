@@ -269,6 +269,8 @@ pub struct CharState {
     /// Indices of the targets this character owns (filled on a successful hit
     /// and by `TargetAdd`).
     pub targets: Vec<usize>,
+    /// Hit IDs used by Target(id,index) redirection, keyed by target character index.
+    pub target_hit_ids: std::collections::BTreeMap<usize, i32>,
     /// Velocity received from the last hit (`HitVelSet`).
     pub hit_vel: [f32; 2],
     /// Seed of the per-character PRNG used by `VarRandom`.
@@ -347,6 +349,7 @@ impl Default for CharState {
             push_enabled: true,
             screen_bound: true,
             targets: Vec::new(),
+            target_hit_ids: std::collections::BTreeMap::new(),
             hit_vel: [0.0, 0.0],
             var_seed: 1,
             last_hit_attr: String::new(),
@@ -605,6 +608,11 @@ impl GameState {
             }
             for t in &c.targets {
                 bytes.extend_from_slice(&(*t as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&(c.target_hit_ids.len() as u32).to_le_bytes());
+            for (target, hit_id) in &c.target_hit_ids {
+                bytes.extend_from_slice(&(*target as u32).to_le_bytes());
+                bytes.extend_from_slice(&hit_id.to_le_bytes());
             }
             bytes.extend_from_slice(&c.var_seed.to_le_bytes());
             bytes.extend_from_slice(&(c.last_hit_attr.len() as u32).to_le_bytes());
