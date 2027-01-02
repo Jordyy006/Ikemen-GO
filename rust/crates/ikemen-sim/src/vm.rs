@@ -4,6 +4,16 @@ use ikemen_state::CharState;
 use ikemen_vm::bytecode::Op;
 use ikemen_vm::RedirectKind;
 
+/// Character views available to a trigger redirection.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RedirectContext<'a> {
+    pub parent: Option<&'a CharState>,
+    pub root: Option<&'a CharState>,
+    pub p2: Option<&'a CharState>,
+    pub state_owner: Option<&'a CharState>,
+}
+
+
 use crate::eval::{
     apply_call, eval_binary_values, eval_ident_with, eval_unary_value, EvalError, Value,
 };
@@ -15,6 +25,19 @@ pub fn run(ops: &[Op], ch: &CharState) -> Result<Value, EvalError> {
 
 /// Like [`run`], with an optional opponent view for `p2*` identifiers.
 pub fn run_with(ops: &[Op], ch: &CharState, enemy: Option<&CharState>) -> Result<Value, EvalError> {
+    run_with_redirects(
+        ops,
+        ch,
+        &RedirectContext { p2: enemy, ..RedirectContext::default() },
+    )
+}
+
+/// Executes bytecode with explicit parent/root/opponent/state-owner views.
+pub fn run_with_redirects(
+    ops: &[Op],
+    ch: &CharState,
+    redirects: &RedirectContext<'_>,
+) -> Result<Value, EvalError> {
     let mut stack: Vec<Value> = Vec::new();
     let mut pc = 0usize;
 
@@ -55,14 +78,19 @@ pub fn run_with(ops: &[Op], ch: &CharState, enemy: Option<&CharState>) -> Result
                 pc += 1;
             }
             Op::Redirect { kind, args, expr } => {
-                // P2 is the only redirect with an existing full character view
-                // in the reduced runtime. Other redirect kinds fail explicitly
-                // until their ownership/target registries are wired in.
-                if *kind != RedirectKind::P2 || !args.is_empty() {
-                    return Err(EvalError::UnknownFunction(format!("{kind:?} redirect")));
+                if !args.is_empty() {
+                    return Err(EvalError::UnknownFunction(format!("{kind:?} redirect arguments")));
                 }
-                let target = enemy.ok_or_else(|| EvalError::UnknownFunction("P2 redirect without opponent".to_string()))?;
-                stack.push(run_with(expr, target, Some(ch))?);
+                let target = match kind {
+                    RedirectKind::Parent => redirects.parent,
+                    RedirectKind::Root => redirects.root,
+                    RedirectKind::P2 => redirects.p2,
+                    RedirectKind::StateOwner => redirects.state_owner,
+                    _ => None,
+                }
+                .ok_or_else(|| EvalError::UnknownFunction(format!("unresolved {kind:?} redirect")))?;
+                let nested = RedirectContext { p2: Some(ch), ..RedirectContext::default() };
+                stack.push(run_with_redirects(expr, target, &nested)?);
                 pc += 1;
             }
             Op::Unary(op) => {
