@@ -1243,8 +1243,7 @@ mod tests {
         ] {
             let parsed = parse_expression(source).expect("redirect expression should parse");
             let emitted = expr_to_source(&parsed);
-            let reparsed =
-                parse_expression(&emitted).expect("emitted redirect should parse again");
+            let reparsed = parse_expression(&emitted).expect("emitted redirect should parse again");
             assert_eq!(parsed, reparsed, "round-trip for {source}");
         }
     }
