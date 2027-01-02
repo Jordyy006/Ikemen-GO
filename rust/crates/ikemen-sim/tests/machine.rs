@@ -374,7 +374,10 @@ anim = 5100
 
 #[test]
 fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
-    let cns = combat_cns().replace("damage = 30, 10", "damage = 30, var(3) + 5");
+    let cns = combat_cns().replace(
+        "damage = 30, 10",
+        "damage = 30, var(3) + 5\ntrigger1 = time = 0\n[State 200, contact]\ntype = VarSet\nv = 4\nvalue = 1\ntrigger1 = movecontact\n[State 200, hit]\ntype = VarSet\nv = 5\nvalue = 1\ntrigger1 = movehit\n[State 200, guarded]\ntype = VarSet\nv = 6\nvalue = 1\ntrigger1 = moveguarded",
+    );
     let table = compiled(&cns);
     let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
 
@@ -396,7 +399,7 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
         ..CharState::default()
     };
     let guarded_index = guarded.add_char(defender);
-    for _ in 0..3 {
+    for _ in 0..6 {
         guarded.tick().unwrap();
     }
     assert_eq!(guarded.chars[guarded_index].life, 78);
@@ -405,6 +408,9 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
     assert_eq!(guarded.chars[guarded_attacker].guard_count, 1);
     assert_eq!(guarded.chars[guarded_attacker].hit_count, 0);
     assert_eq!(guarded.chars[guarded_attacker].targets.len(), 1);
+    assert_eq!(guarded.chars[guarded_attacker].vars[4], 1);
+    assert_eq!(guarded.chars[guarded_attacker].vars[5], 0);
+    assert_eq!(guarded.chars[guarded_attacker].vars[6], 1);
 
     // The same HitDef must still use the first component for an ordinary hit.
     let mut normal = Sim::new(table);
@@ -423,7 +429,7 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
         ..CharState::default()
     };
     let normal_index = normal.add_char(defender);
-    for _ in 0..3 {
+    for _ in 0..6 {
         normal.tick().unwrap();
     }
     assert_eq!(normal.chars[normal_index].life, 70);
@@ -432,6 +438,9 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
     assert_eq!(normal.chars[normal_attacker].hit_count, 1);
     assert_eq!(normal.chars[normal_attacker].uniq_hit_count, 1);
     assert_eq!(normal.chars[normal_attacker].targets.len(), 1);
+    assert_eq!(normal.chars[normal_attacker].vars[4], 1);
+    assert_eq!(normal.chars[normal_attacker].vars[5], 1);
+    assert_eq!(normal.chars[normal_attacker].vars[6], 0);
 }
 
 #[test]
