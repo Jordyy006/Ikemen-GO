@@ -6,7 +6,7 @@
 //! semantics (`&&`/`||` short-circuit, comparison/logic results as 0/1) match
 //! the direct AST evaluator in `ikemen-sim`.
 
-use crate::expr::{BinOp, Expr, UnaryOp};
+use crate::expr::{BinOp, Expr, RedirectKind, UnaryOp};
 
 /// One bytecode instruction.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +31,12 @@ pub enum Op {
     JumpIfFalse(usize),
     /// Pops a value and jumps if it is truthy.
     JumpIfTrue(usize),
+    /// Evaluates an expression against a redirected character context.
+    Redirect {
+        kind: RedirectKind,
+        args: Vec<Vec<Op>>,
+        expr: Vec<Op>,
+    },
 }
 
 /// Compiles an expression to bytecode (postfix order except for jumps).
@@ -59,6 +65,10 @@ fn emit(expr: &Expr, out: &mut Vec<Op>) {
                 name: name.clone(),
                 argc: args.len().min(255) as u8,
             });
+        }
+        Expr::Redirect { kind, args, expr } => {
+            let args = args.iter().map(compile).collect();
+            out.push(Op::Redirect { kind: *kind, args, expr: compile(expr) });
         }
         Expr::Binary {
             op: BinOp::LogicalAnd,
