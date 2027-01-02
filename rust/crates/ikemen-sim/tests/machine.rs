@@ -1643,3 +1643,36 @@ fn hitdef_guard_damage_accepts_runtime_expressions() {
     attacker.vars[3] = 17;
     assert_eq!(vm::run(&damage[1], &attacker).unwrap().as_i32(), 22);
 }
+
+#[test]
+fn hitdef_compiles_runtime_pause_and_velocity_components() {
+    let table = compiled(
+        "[Statedef 200]\ntype = S\n[State 200, attack]\ntype = HitDef\ndamage = 30, var(3) + 5\npausetime = var(4), ifelse(var(5) > 0, 8, 2)\nair.velocity = var(6) * 1.5, -4\nground.velocity = 2, -var(7)\ntrigger1 = 1\n",
+    );
+    let state = table.get(200).expect("attack state");
+    let hitdef = state
+        .controllers
+        .iter()
+        .find(|controller| controller.name == "hitdef")
+        .expect("HitDef controller");
+    let mut attacker = CharState::default();
+    attacker.vars[3] = 17;
+    attacker.vars[4] = 6;
+    attacker.vars[5] = 1;
+    attacker.vars[6] = 2;
+    attacker.vars[7] = 3;
+
+    let eval_csv = |name: &str| {
+        hitdef
+            .params_csv
+            .get(name)
+            .expect("compiled CSV parameter")
+            .iter()
+            .map(|ops| vm::run(ops, &attacker).unwrap().as_f32())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(eval_csv("damage"), vec![30.0, 22.0]);
+    assert_eq!(eval_csv("pausetime"), vec![6.0, 8.0]);
+    assert_eq!(eval_csv("air.velocity"), vec![3.0, -4.0]);
+    assert_eq!(eval_csv("ground.velocity"), vec![2.0, -3.0]);
+}
