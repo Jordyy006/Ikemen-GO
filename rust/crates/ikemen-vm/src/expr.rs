@@ -440,7 +440,11 @@ impl Parser {
                     if let Some(kind) = RedirectKind::from_name(&name) {
                         if self.eat_op(",") {
                             let expr = self.parse_bp(0)?;
-                            return Ok(Expr::Redirect { kind, args, expr: Box::new(expr) });
+                            return Ok(Expr::Redirect {
+                                kind,
+                                args,
+                                expr: Box::new(expr),
+                            });
                         }
                     }
                     Ok(Expr::Call { name, args })
