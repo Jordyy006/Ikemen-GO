@@ -238,6 +238,10 @@ pub struct CharState {
     /// `hitAdd` counter and `scoreAdd`.
     pub hit_count: i32,
     pub score: i32,
+    /// Signed move-contact age; negative means contact occurred this frame.
+    pub move_contact_time: i32,
+    /// Contact type: 0 hit, 1 guarded, 2 reversed.
+    pub move_contact_type: i32,
     /// `angleSet`/`angleAdd`/`angleMul` sprite rotation in degrees.
     pub angle: f32,
     /// Extra draw offset (`offset`).
@@ -321,6 +325,8 @@ impl Default for CharState {
             dizzy_points: 0,
             hit_count: 0,
             score: 0,
+            move_contact_time: 0,
+            move_contact_type: 0,
             angle: 0.0,
             offset: [0.0, 0.0],
             attack_dist: 0.0,
