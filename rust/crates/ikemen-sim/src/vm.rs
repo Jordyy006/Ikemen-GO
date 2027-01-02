@@ -2,6 +2,7 @@
 
 use ikemen_state::CharState;
 use ikemen_vm::bytecode::Op;
+use ikemen_vm::RedirectKind;
 
 use crate::eval::{
     apply_call, eval_binary_values, eval_ident_with, eval_unary_value, EvalError, Value,
@@ -51,6 +52,17 @@ pub fn run_with(ops: &[Op], ch: &CharState, enemy: Option<&CharState>) -> Result
                 }
                 let args = stack.split_off(stack.len() - n);
                 stack.push(apply_call(name, &args, ch)?);
+                pc += 1;
+            }
+            Op::Redirect { kind, args, expr } => {
+                // P2 is the only redirect with an existing full character view
+                // in the reduced runtime. Other redirect kinds fail explicitly
+                // until their ownership/target registries are wired in.
+                if *kind != RedirectKind::P2 || !args.is_empty() {
+                    return Err(EvalError::UnknownFunction(format!("{kind:?} redirect")));
+                }
+                let target = enemy.ok_or_else(|| EvalError::UnknownFunction("P2 redirect without opponent".to_string()))?;
+                stack.push(run_with(expr, target, Some(ch))?);
                 pc += 1;
             }
             Op::Unary(op) => {
