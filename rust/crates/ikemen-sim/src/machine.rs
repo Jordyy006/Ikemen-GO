@@ -16,7 +16,7 @@ use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, MoveType, Physics, StateDef, StateType};
 use thiserror::Error;
 
-use crate::eval::{eval, EvalError, Value};
+use crate::eval::{eval, EvalError};
 use crate::vm;
 
 /// Error raised while pre-compiling a CNS file into bytecode.
@@ -687,10 +687,15 @@ fn apply_with_redirects(
                 .unwrap_or(12)
                 .max(0);
             let fall = param_i32_with_redirects(ctrl, "fall", ch, redirects)?.unwrap_or(0) != 0;
+            ch.move_contact_time = 0;
+            ch.move_contact_type = 0;
+            ch.hit_count = 0;
+            ch.uniq_hit_count = 0;
+            ch.guard_count = 0;
             let pauses = match ctrl.params_csv.get("pausetime").map(Vec::as_slice) {
                 Some([attacker, defender]) => [
-                    vm::run(attacker, ch)?.as_i32().max(0),
-                    vm::run(defender, ch)?.as_i32().max(0),
+                    vm::run_with_redirects(attacker, ch, redirects)?.as_i32().max(0),
+                    vm::run_with_redirects(defender, ch, redirects)?.as_i32().max(0),
                 ],
                 Some([attacker]) => {
                     let value = vm::run(attacker, ch)?.as_i32().max(0);
@@ -707,15 +712,10 @@ fn apply_with_redirects(
             };
             let parse_vel = |name: &str| -> Result<Option<[f32; 2]>, EvalError> {
                 match ctrl.params_csv.get(name).map(Vec::as_slice) {
-                    Some([x, y]) => Ok(Some([vm::run(x, ch)?.as_f32(), vm::run(y, ch)?.as_f32()])),
+                    Some([x, y]) => Ok(Some([vm::run_with_redirects(x, ch, redirects)?.as_f32(), vm::run(y, ch)?.as_f32()])),
                     _ => Ok(None),
                 }
             };
-            ch.move_contact_time = 0;
-            ch.move_contact_type = 0;
-            ch.hit_count = 0;
-            ch.uniq_hit_count = 0;
-            ch.guard_count = 0;
             ch.hitdef = Some(HitDefRun {
                 damage,
                 guard_damage,
@@ -2676,292 +2676,6 @@ impl Sim {
         }
     }
 
-    /// Advances helper entities using their owner's state table.
-    fn tick_helpers(&mut self) {
-        for idx in 0..self.entities.len() {
-            if self.entities[idx].kind != EntityKind::Helper {
-                continue;
-            }
-            let e = self.entities[idx].clone();
-            let owner = e.owner;
-            if owner >= self.chars.len() || self.chars[owner].hitpause > 0 {
-                continue;
-            }
-            let mut ch = CharState {
-                pos: e.pos,
-                vel: e.vel,
-                facing: self.chars[owner].facing,
-                gravity: self.chars[owner].gravity,
-                anim_no: e.anim_no,
-                anim_time: e.anim_time,
-                ..CharState::default()
-            };
-            ch.state.no = e.state_no;
-            ch.state.time = e.state_time;
-            ch.team_side = self.chars[owner].team_side;
-            ch.parent_index = Some(owner);
-            ch.root_index = self.chars[owner].root_index.or(Some(owner));
-            ch.state_owner_index = ch.root_index;
-
-            let def = self
-                .state_table_for(owner)
-                .states
-                .get(&ch.state.no)
-                .map(|s| s.def.clone());
-            if let Some(def) = def {
-                if ch.state.time == 0 {
-                    if let Some(t) = def.state_type {
-                        ch.state.change_state_type(t);
-                    }
-                    if let Some(m) = def.move_type {
-                        ch.state.change_move_type(m);
-                    }
-                    if let Some(expr) = def.anim.clone() {
-                        if let Ok(v) = eval(&expr, &ch) {
-                            ch.anim_no = v.as_i32();
-                            ch.anim_time = 0;
-                        }
-                    }
-                }
-            }
-            let state = self
-                .state_table_for(owner)
-                .states
-                .get(&ch.state.no)
-                .cloned();
-            if let Some(state) = state {
-                for ctrl in &state.controllers {
-                    if ctrl.name.starts_with("target") {
-                        continue;
-                    }
-                    let root_index = self.chars[owner].root_index.unwrap_or(owner);
-                    let redirects = vm::RedirectContext {
-                        parent: Some(&self.chars[owner]),
-                        root: self.chars.get(root_index),
-                        p2: self.p2_for(owner),
-                        state_owner: self.chars.get(root_index),
-                        chars: &self.chars,
-                        entities: &self.entities,
-                        current_index: Some(owner),
-                    };
-                    if check_triggers(ctrl, &ch, &redirects, &mut self.warnings) {
-                        let _ = apply_with_redirects(ctrl, &mut ch, &redirects);
-                        if ch.pending_state.is_some() {
-                            break;
-                        }
-                    }
-                }
-            }
-            let changed = ch.pending_state.is_some();
-            ch.apply_pending_state();
-            if changed {
-                ch.anim_time = 0;
-                ch.state.time = 0;
-            } else {
-                ch.state.time += 1;
-                ch.anim_time += 1;
-            }
-            ch.pos[0] += ch.vel[0];
-            ch.pos[1] += ch.vel[1];
-
-            let ent = &mut self.entities[idx];
-            ent.pos = ch.pos;
-            ent.vel = ch.vel;
-            ent.state_no = ch.state.no;
-            ent.state_time = ch.state.time;
-            ent.anim_no = ch.anim_no;
-            ent.anim_time = ch.anim_time;
-            if ent.life > 0 {
-                ent.life -= 1;
-            }
-        }
-        self.entities.retain(|e| e.life != 0);
-    }
-
-    /// Projectile entities hit an opponent whose Clsn2 overlaps the Clsn1 of
-    /// the entity's animation frame; the projectile is consumed on hit.
-    fn resolve_projectiles(&mut self) {
-        let n = self.chars.len();
-        for idx in 0..self.entities.len() {
-            let e = self.entities[idx].clone();
-            if e.kind != EntityKind::Projectile || e.damage <= 0 {
-                continue;
-            }
-            let atk = match self
-                .anims_for(e.owner)
-                .get(e.anim_no)
-                .and_then(|a| frame_at(a, e.anim_time))
-            {
-                Some(frame) => world_boxes(&frame.clsn1, e.pos, 1.0),
-                None => continue,
-            };
-            if atk.is_empty() {
-                continue;
-            }
-            for d in 0..n {
-                if d == e.owner || self.chars[d].life <= 0 {
-                    continue;
-                }
-                let hurt = match self.current_frame(d) {
-                    Some(frame) => {
-                        world_boxes(&frame.clsn2, self.chars[d].pos, self.chars[d].facing)
-                    }
-                    None => continue,
-                };
-                if !boxes_overlap(&atk, &hurt) {
-                    continue;
-                }
-                let off = self.chars[d].pos[0] - self.chars[e.owner].pos[0];
-                let dir = if off < 0.0 { -1.0 } else { 1.0 };
-                let def = &mut self.chars[d];
-                def.life = def.life.saturating_sub(e.damage);
-                def.state.prev_no = def.state.no;
-                def.state.no = 5000;
-                def.state.time = 0;
-                def.state.ps.clear();
-                def.anim_no = 5000;
-                def.anim_time = 0;
-                def.vel = [dir * 2.0, -4.0];
-                def.hitstun = 12;
-                def.hitpause = 3;
-                if e.hit_anim != 0 {
-                    let ent = &mut self.entities[idx];
-                    ent.anim_no = e.hit_anim;
-                    ent.anim_time = 0;
-                    ent.damage = 0;
-                    ent.life = 12;
-                } else {
-                    self.entities[idx].life = 0;
-                }
-                break;
-            }
-        }
-        self.entities.retain(|e| e.life != 0);
-    }
-
-    fn current_frame(&self, i: usize) -> Option<&AnimFrame> {
-        let ch = self.chars.get(i)?;
-        let anim = self.anims_for(i).get(ch.anim_no)?;
-        frame_at(anim, ch.anim_time)
-    }
-
-    /// Clsn1 (attacker) vs Clsn2 (defender) hit test. On a hit the defender
-    /// takes the HitDef damage and enters state 5000 (simplified hit reaction:
-    /// no GetHitVar yet).
-    fn resolve_hits(&mut self) {
-        let n = self.chars.len();
-        for a in 0..n {
-            let Some(hd) = self.chars[a].hitdef.clone() else {
-                continue;
-            };
-            if hd.already_hit {
-                continue;
-            }
-            let atk = match self.current_frame(a) {
-                Some(frame) => world_boxes(&frame.clsn1, self.chars[a].pos, self.chars[a].facing),
-                None => continue,
-            };
-            if atk.is_empty() {
-                continue;
-            }
-            for d in 0..n {
-                if d == a || self.chars[d].life <= 0 {
-                    continue;
-                }
-                let hurt = match self.current_frame(d) {
-                    Some(frame) => {
-                        world_boxes(&frame.clsn2, self.chars[d].pos, self.chars[d].facing)
-                    }
-                    None => continue,
-                };
-                if !boxes_overlap(&atk, &hurt) {
-                    continue;
-                }
-                let def_type = self.chars[d].state.state_type;
-                // `hitflag`: the defender's posture must be hittable.
-                if !flag_allows(&hd.hitflag, def_type) {
-                    continue;
-                }
-                // HitBy / NotHitBy checks precede target registration and
-                // consuming the active HitDef, so an invulnerable defender
-                // does not waste the attack.
-                if !hit_by_allows(&self.chars[d].hit_by, &hd.attr, a, self.chars[a].player_id) {
-                    continue;
-                }
-                let facing = self.chars[a].facing;
-                if let Some(h) = self.chars[a].hitdef.as_mut() {
-                    h.already_hit = true;
-                }
-                // A successful hit registers the defender as a target.
-                let unique_target = !self.chars[a].targets.contains(&d);
-                if unique_target && self.chars[a].targets.len() < 8 {
-                    self.chars[a].targets.push(d);
-                    self.chars[a].uniq_hit_count = self.chars[a].uniq_hit_count.saturating_add(1);
-                }
-                self.chars[a].hit_count = self.chars[a].hit_count.saturating_add(1);
-                let hit_id = self.chars[a].player_id.unwrap_or(a as i32);
-                self.chars[a].target_hit_ids.insert(d, hit_id);
-                // Guard: a guarding defender facing the attacker blocks the hit
-                // when `guardflag` allows its posture.
-                if self.chars[d].guarding
-                    && self.chars[d].facing * facing < 0.0
-                    && flag_allows(&hd.guardflag, def_type)
-                {
-                    self.chars[a].hitpause = 2;
-                    let def = &mut self.chars[d];
-                    def.hitpause = 2;
-                    def.life = def.life.saturating_sub(hd.guard_damage);
-                    def.vel[0] = facing * def.facing; // small block pushback
-                    self.chars[a].move_contact_time = -1;
-                    self.chars[a].move_contact_type = 1;
-                    self.chars[a].guard_count = self.chars[a].guard_count.saturating_add(1);
-                    continue;
-                }
-                // Corner push: if the defender is already at the wall, the
-                // attacker takes the pushback instead.
-                let projected = self.chars[d].pos[0] + facing * 16.0;
-                let [left, right] = self.stage_bounds;
-                if projected < left || projected > right {
-                    let excess = if projected < left {
-                        left - projected
-                    } else {
-                        projected - right
-                    };
-                    self.chars[a].pos[0] -= facing * excess;
-                }
-                self.chars[a].hitpause = hd.pause_attacker;
-                self.chars[a].move_contact_time = -1;
-                self.chars[a].move_contact_type = 0;
-                let (hit_state, hit_vel) = match def_type {
-                    StateType::A => (5020, hd.air_velocity),
-                    StateType::C => (5001, hd.ground_velocity),
-                    _ => (5000, hd.ground_velocity),
-                };
-                {
-                    let def = &mut self.chars[d];
-                    def.life = def.life.saturating_sub(hd.damage);
-                    def.state.prev_no = def.state.no;
-                    def.state.no = hit_state;
-                    def.state.time = 0;
-                    def.state.ps.clear();
-                    def.hitdef = None;
-                    def.last_hit_attr = hd.attr.clone();
-                    def.fall = hd.fall;
-                }
-                // Apply the actual get-hit StateDef (move type, physics,
-                // animation and ctrl) instead of only changing the state number.
-                if let Err(error) = self.enter_state(d) {
-                    self.warnings.insert(error.to_string());
-                }
-                let def = &mut self.chars[d];
-                def.vel = [facing * def.facing * hit_vel[0], hit_vel[1]];
-                def.hit_vel = def.vel;
-                def.hitstun = hd.hittime;
-                def.hitpause = hd.pause_defender;
-                break;
-            }
-        }
-    }
 }
 
 /// Applies a `Target*` controller: triggers are already checked. Targets are
