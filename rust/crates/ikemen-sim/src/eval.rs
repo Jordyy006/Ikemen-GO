@@ -372,26 +372,26 @@ pub(crate) fn apply_call(name: &str, args: &[Value], ch: &CharState) -> Result<V
         "uniqhitcount" => Ok(Value::Int(ch.uniq_hit_count)),
         "numtarget" => Ok(Value::Int(ch.targets.len() as i32)),
         "guardcount" => Ok(Value::Int(ch.guard_count)),
-        "movecontact" => Value::Int(if ch.move_contact_type == 2 {
+        "movecontact" => Ok(Value::Int(if ch.move_contact_type == 2 {
             0
         } else {
             ch.move_contact_time.abs()
-        }),
-        "movehit" => Value::Int(if ch.move_contact_type == 0 {
+        })),
+        "movehit" => Ok(Value::Int(if ch.move_contact_type == 0 {
             ch.move_contact_time.abs()
         } else {
             0
-        }),
-        "moveguarded" => Value::Int(if ch.move_contact_type == 1 {
+        })),
+        "moveguarded" => Ok(Value::Int(if ch.move_contact_type == 1 {
             ch.move_contact_time.abs()
         } else {
             0
-        }),
-        "movereversed" => Value::Int(if ch.move_contact_type == 2 {
+        })),
+        "movereversed" => Ok(Value::Int(if ch.move_contact_type == 2 {
             ch.move_contact_time.abs()
         } else {
             0
-        }),
+        })),
         "hitdefattr" => {
             let Some(Value::Str(wanted)) = args.first() else {
                 return Err(EvalError::WrongArity(name.to_string()));
