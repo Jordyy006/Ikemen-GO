@@ -703,6 +703,9 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             };
             ch.move_contact_time = 0;
             ch.move_contact_type = 0;
+            ch.hit_count = 0;
+            ch.uniq_hit_count = 0;
+            ch.guard_count = 0;
             ch.hitdef = Some(HitDefRun {
                 damage,
                 guard_damage,
@@ -2520,9 +2523,12 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     h.already_hit = true;
                 }
                 // A successful hit registers the defender as a target.
-                if !self.chars[a].targets.contains(&d) && self.chars[a].targets.len() < 8 {
+                let unique_target = !self.chars[a].targets.contains(&d);
+                if unique_target && self.chars[a].targets.len() < 8 {
                     self.chars[a].targets.push(d);
+                    self.chars[a].uniq_hit_count = self.chars[a].uniq_hit_count.saturating_add(1);
                 }
+                self.chars[a].hit_count = self.chars[a].hit_count.saturating_add(1);
                 let hit_id = self.chars[a].player_id.unwrap_or(a as i32);
                 self.chars[a].target_hit_ids.insert(d, hit_id);
                 // Guard: a guarding defender facing the attacker blocks the hit
@@ -2538,6 +2544,7 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     def.vel[0] = facing * def.facing; // small block pushback
                     self.chars[a].move_contact_time = -1;
                     self.chars[a].move_contact_type = 1;
+                    self.chars[a].guard_count = self.chars[a].guard_count.saturating_add(1);
                     continue;
                 }
                 // Corner push: if the defender is already at the wall, the
