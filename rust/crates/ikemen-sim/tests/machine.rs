@@ -1013,7 +1013,9 @@ trigger1 = playerid(42), life > 0
     };
     let target_index = sim.add_char(target);
     sim.chars[attacker_index].targets.push(target_index);
-    sim.chars[attacker_index].target_hit_ids.insert(target_index, 77);
+    sim.chars[attacker_index]
+        .target_hit_ids
+        .insert(target_index, 77);
     sim.entities.push(Entity {
         kind: EntityKind::Helper,
         owner: attacker_index,
