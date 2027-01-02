@@ -1748,6 +1748,7 @@ fn airborne_hit_reaction_enters_common_ground_impact_state() {
     defender.pos[1] = -1.0;
     defender.vel[1] = 2.0;
     defender.hitstun = 3;
+    defender.fall = true;
     defender.state.no = 5020;
     defender.state.change_state_type(ikemen_vm::StateType::A);
     let index = sim.add_char(defender);
@@ -1764,7 +1765,7 @@ fn airborne_hit_reaction_enters_common_ground_impact_state() {
 #[test]
 fn gethit_landing_still_transitions_after_hittime_expires_in_air() {
     let table = compiled(
-        "[Statedef 0]\ntype = S\nphysics = S\nanim = 0\n[Statedef 5100]\ntype = S\nmovetype = H\nphysics = S\nanim = 5100\n",
+        "[Statedef 0]\ntype = S\nphysics = S\nanim = 0\n[Statedef 5040]\ntype = A\nmovetype = H\nphysics = N\nanim = 5040\n[Statedef 5100]\ntype = L\nmovetype = H\nphysics = N\nanim = 5100\n",
     );
     let mut sim = Sim::new(table);
     let mut defender = CharState {
@@ -1785,11 +1786,11 @@ fn gethit_landing_still_transitions_after_hittime_expires_in_air() {
     assert_eq!(sim.chars[index].state.no, 5020);
 
     for _ in 0..40 {
-        if sim.chars[index].state.no == 5100 {
+        if sim.chars[index].state.no == 5040 {
             break;
         }
         sim.tick().unwrap();
     }
-    assert_eq!(sim.chars[index].state.no, 5100);
-    assert_eq!(sim.chars[index].anim_no, 5100);
+    assert_eq!(sim.chars[index].state.no, 5040);
+    assert_eq!(sim.chars[index].anim_no, 5040);
 }
