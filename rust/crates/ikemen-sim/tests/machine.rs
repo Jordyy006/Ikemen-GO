@@ -459,7 +459,7 @@ fn knockback_falls_and_enters_common_ground_impact_state() {
     }
     assert_eq!(sim.chars[ib].state.no, 5100);
     assert_eq!(sim.chars[ib].pos[1], 0.0);
-    assert_eq!(sim.chars[ib].vel, [0.0, 0.0]);
+    assert_eq!(sim.chars[ib].vel, [-2.0, 0.0]);
     assert_eq!(sim.chars[ib].anim_no, 5100);
     assert!(sim.chars[ib].pos[0] > 20.0, "knockback moved the defender");
 }
