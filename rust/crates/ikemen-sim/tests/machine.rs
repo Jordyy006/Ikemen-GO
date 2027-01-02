@@ -209,6 +209,7 @@ anim = 200
 [State 200, hit]
 type = HitDef
 damage = 30, 10
+fall = 1
 trigger1 = time = 0
 
 [State 200, once]
