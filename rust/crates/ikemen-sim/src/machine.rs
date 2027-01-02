@@ -1503,6 +1503,27 @@ impl Sim {
         idx
     }
 
+    fn p2_for(&self, i: usize) -> Option<&CharState> {
+        let current = self.chars.get(i)?;
+        let side = current.team_side?;
+        self.chars
+            .iter()
+            .enumerate()
+            .filter(|(index, candidate)| {
+                *index != i
+                    && candidate.life > 0
+                    && candidate.team_side.is_some_and(|other| other != side)
+            })
+            .min_by(|(_, left), (_, right)| {
+                let distance = |candidate: &CharState| {
+                    (candidate.pos[0] - current.pos[0]).powi(2)
+                        + (candidate.pos[1] - current.pos[1]).powi(2)
+                };
+                distance(left).total_cmp(&distance(right))
+            })
+            .map(|(_, candidate)| candidate)
+    }
+
     fn state_table_for(&self, i: usize) -> &StateTable {
         match self.char_tables.get(i).and_then(|t| t.as_ref()) {
             Some(t) => t,
@@ -1801,11 +1822,7 @@ impl Sim {
             if !ready {
                 continue;
             }
-            let enemy = if i == 0 {
-    self.chars.get(1)
-} else {
-    self.chars.first()
-};
+            let enemy = self.p2_for(i);
 let redirects = vm::RedirectContext {
     parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
     root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
@@ -1873,11 +1890,7 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                 if !ready {
                     continue;
                 }
-                let enemy = if i == 0 {
-    self.chars.get(1)
-} else {
-    self.chars.first()
-};
+                let enemy = self.p2_for(i);
 let redirects = vm::RedirectContext {
     parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
     root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
@@ -2008,11 +2021,7 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     ch.anim_remaining = remaining;
                     ch.anim_elem = elem;
                 }
-                let enemy = if i == 0 {
-    self.chars.get(1)
-} else {
-    self.chars.first()
-};
+                let enemy = self.p2_for(i);
 let redirects = vm::RedirectContext {
     parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
     root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
@@ -2316,6 +2325,10 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
             };
             ch.state.no = e.state_no;
             ch.state.time = e.state_time;
+            ch.team_side = self.chars[owner].team_side;
+            ch.parent_index = Some(owner);
+            ch.root_index = self.chars[owner].root_index.or(Some(owner));
+            ch.state_owner_index = ch.root_index;
 
             let def = self
                 .state_table_for(owner)
@@ -2352,7 +2365,7 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     let redirects = vm::RedirectContext {
                         parent: Some(&self.chars[owner]),
                         root: self.chars.get(root_index),
-                        p2: if owner == 0 { self.chars.get(1) } else { self.chars.first() },
+                        p2: self.p2_for(owner),
                         state_owner: self.chars.get(root_index),
                         chars: &self.chars,
                         entities: &self.entities,
