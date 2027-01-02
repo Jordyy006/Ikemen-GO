@@ -30,6 +30,50 @@ pub enum Expr {
         name: String,
         args: Vec<Expr>,
     },
+    /// A M.U.G.E.N trigger redirection such as "parent, life" or "helper(2), var(0)".
+    Redirect {
+        kind: RedirectKind,
+        args: Vec<Expr>,
+        expr: Box<Expr>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedirectKind {
+    Parent,
+    Root,
+    P2,
+    StateOwner,
+    Helper,
+    Target,
+    Partner,
+    Enemy,
+    EnemyNear,
+    PlayerId,
+    Player,
+    PlayerIndex,
+    HelperIndex,
+}
+
+impl RedirectKind {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "parent" => Self::Parent,
+            "root" => Self::Root,
+            "p2" => Self::P2,
+            "stateowner" => Self::StateOwner,
+            "helper" => Self::Helper,
+            "target" => Self::Target,
+            "partner" => Self::Partner,
+            "enemy" => Self::Enemy,
+            "enemynear" => Self::EnemyNear,
+            "playerid" => Self::PlayerId,
+            "player" => Self::Player,
+            "playerindex" => Self::PlayerIndex,
+            "helperindex" => Self::HelperIndex,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -393,7 +437,22 @@ impl Parser {
                     if !self.eat_op(")") {
                         return Err(ExprError::UnexpectedEnd);
                     }
+                    if let Some(kind) = RedirectKind::from_name(&name) {
+                        if self.eat_op(",") {
+                            let expr = self.parse_bp(0)?;
+                            return Ok(Expr::Redirect { kind, args, expr: Box::new(expr) });
+                        }
+                    }
                     Ok(Expr::Call { name, args })
+                } else if let Some(kind) = RedirectKind::from_name(&name) {
+                    if self.eat_op(",") {
+                        let expr = self.parse_bp(0)?;
+                        Ok(Expr::Redirect { kind, args: Vec::new(), expr: Box::new(expr) })
+                    } else if matches!(kind, RedirectKind::Parent | RedirectKind::Root | RedirectKind::P2 | RedirectKind::StateOwner) {
+                        Err(ExprError::UnexpectedToken(format!("missing ',' after {name}")))
+                    } else {
+                        Ok(Expr::Ident(name))
+                    }
                 } else {
                     Ok(Expr::Ident(name))
                 }
