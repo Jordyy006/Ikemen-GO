@@ -362,11 +362,17 @@ type = A
 movetype = H
 physics = N
 anim = 5000
+
+[Statedef 5100]
+type = S
+movetype = H
+physics = S
+anim = 5100
 "
 }
 
 #[test]
-fn knockback_falls_and_lands_back_in_state_zero() {
+fn knockback_falls_and_enters_common_ground_impact_state() {
     let table = compiled(hitfall_cns());
     let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
     let mut sim = Sim::new(table);
@@ -398,10 +404,10 @@ fn knockback_falls_and_lands_back_in_state_zero() {
         sim.tick().unwrap();
         guard += 1;
     }
-    assert_eq!(sim.chars[ib].state.no, 0);
+    assert_eq!(sim.chars[ib].state.no, 5100);
     assert_eq!(sim.chars[ib].pos[1], 0.0);
     assert_eq!(sim.chars[ib].vel, [0.0, 0.0]);
-    assert_eq!(sim.chars[ib].anim_no, 0);
+    assert_eq!(sim.chars[ib].anim_no, 5100);
     assert!(sim.chars[ib].pos[0] > 20.0, "knockback moved the defender");
 }
 
@@ -1713,14 +1719,14 @@ fn gethit_landing_still_transitions_after_hittime_expires_in_air() {
         life: 500,
         ..CharState::default()
     };
-    defender.pos[1] = -100.0;
-    defender.hitstun = 2;
+    defender.pos[1] = -10.0;
+    defender.vel[1] = 2.0;
+    defender.hitstun = 1;
     defender.state.no = 5020;
     defender.state.change_state_type(ikemen_vm::StateType::A);
     defender.state.physics = ikemen_vm::StateType::A;
     let index = sim.add_char(defender);
 
-    sim.tick().unwrap();
     sim.tick().unwrap();
     assert_eq!(sim.chars[index].hitstun, 0);
     assert_eq!(sim.chars[index].state.no, 5020);
