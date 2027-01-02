@@ -464,33 +464,6 @@ fn check_triggers(
     false
 }
 
-fn param(
-    ctrl: &CompiledController,
-    name: &str,
-    ch: &CharState,
-) -> Result<Option<Value>, EvalError> {
-    match ctrl.params.get(name) {
-        Some(ops) => Ok(Some(vm::run(ops, ch)?)),
-        None => Ok(None),
-    }
-}
-
-fn param_i32(
-    ctrl: &CompiledController,
-    name: &str,
-    ch: &CharState,
-) -> Result<Option<i32>, EvalError> {
-    Ok(param(ctrl, name, ch)?.map(|v| v.as_i32()))
-}
-
-fn param_f32(
-    ctrl: &CompiledController,
-    name: &str,
-    ch: &CharState,
-) -> Result<Option<f32>, EvalError> {
-    Ok(param(ctrl, name, ch)?.map(|v| v.as_f32()))
-}
-
 fn param_i32_with_redirects(
     ctrl: &CompiledController,
     name: &str,
@@ -3009,8 +2982,8 @@ fn run_target_controller(
                     }
                 }
                 "targetveladd" => {
-                    let x = param_f32(ctrl, "x", &chars[i])?.unwrap_or(0.0);
-                    let y = param_f32(ctrl, "y", &chars[i])?.unwrap_or(0.0);
+                    let x = param_f32_with_redirects(ctrl, "x", &chars[i], redirects)?.unwrap_or(0.0);
+                    let y = param_f32_with_redirects(ctrl, "y", &chars[i], redirects)?.unwrap_or(0.0);
                     for t in targets {
                         chars[t].vel[0] += x;
                         chars[t].vel[1] += y;
