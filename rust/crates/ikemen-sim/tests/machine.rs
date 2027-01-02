@@ -402,6 +402,9 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
     assert_eq!(guarded.chars[guarded_index].life, 78);
     assert!(guarded.chars[guarded_attacker].move_contact_time.abs() > 0);
     assert_eq!(guarded.chars[guarded_attacker].move_contact_type, 1);
+    assert_eq!(guarded.chars[guarded_attacker].guard_count, 1);
+    assert_eq!(guarded.chars[guarded_attacker].hit_count, 0);
+    assert_eq!(guarded.chars[guarded_attacker].targets.len(), 1);
 
     // The same HitDef must still use the first component for an ordinary hit.
     let mut normal = Sim::new(table);
@@ -426,6 +429,9 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
     assert_eq!(normal.chars[normal_index].life, 70);
     assert!(normal.chars[normal_attacker].move_contact_time.abs() > 0);
     assert_eq!(normal.chars[normal_attacker].move_contact_type, 0);
+    assert_eq!(normal.chars[normal_attacker].hit_count, 1);
+    assert_eq!(normal.chars[normal_attacker].uniq_hit_count, 1);
+    assert_eq!(normal.chars[normal_attacker].targets.len(), 1);
 }
 
 #[test]
