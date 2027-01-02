@@ -2151,8 +2151,8 @@ impl Sim {
             // A GetHit state can use Physics = N while its airborne
             // knockback is still in flight. Keep gravity active after
             // GetHitVar.hittime reaches zero until that reaction lands.
-            let airborne_gethit = ch.state.move_type == MoveType::H
-                && (ch.pos[1] < 0.0 || ch.vel[1] != 0.0);
+            let airborne_gethit =
+                ch.state.move_type == MoveType::H && (ch.pos[1] < 0.0 || ch.vel[1] != 0.0);
             let airborne = ch.state.physics == StateType::A || airborne_gethit;
             if airborne {
                 ch.vel[1] += gravity;
