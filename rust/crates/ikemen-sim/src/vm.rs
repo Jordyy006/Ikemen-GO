@@ -1,6 +1,6 @@
 //! Stack-machine runtime for the bytecode emitted by `ikemen-vm::bytecode`.
 
-use ikemen_state::CharState;
+use ikemen_state::{CharState, Entity, EntityKind};
 use ikemen_vm::bytecode::Op;
 use ikemen_vm::RedirectKind;
 
@@ -11,6 +11,9 @@ pub struct RedirectContext<'a> {
     pub root: Option<&'a CharState>,
     pub p2: Option<&'a CharState>,
     pub state_owner: Option<&'a CharState>,
+    pub chars: &'a [CharState],
+    pub entities: &'a [Entity],
+    pub current_index: Option<usize>,
 }
 
 
@@ -78,18 +81,92 @@ pub fn run_with_redirects(
                 pc += 1;
             }
             Op::Redirect { kind, args, expr } => {
-                if !args.is_empty() {
-                    return Err(EvalError::UnknownFunction(format!("{kind:?} redirect arguments")));
+                let values = args
+                    .iter()
+                    .map(|ops| run_with_redirects(ops, ch, redirects).map(|value| value.as_i32()))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let arg = |index: usize, default: i32| values.get(index).copied().unwrap_or(default);
+
+                if matches!(kind, RedirectKind::Helper | RedirectKind::HelperIndex) {
+                    let owner = redirects.current_index.ok_or_else(|| {
+                        EvalError::UnknownFunction("helper redirect without current character".to_string())
+                    })?;
+                    let wanted_id = if *kind == RedirectKind::Helper { arg(0, -1) } else { -1 };
+                    let wanted_index = if *kind == RedirectKind::Helper {
+                        usize::try_from(arg(1, 0)).ok()
+                    } else {
+                        usize::try_from(arg(0, 0)).ok()
+                    }.ok_or_else(|| EvalError::UnknownFunction("negative helper redirect index".to_string()))?;
+                    let entity = redirects.entities.iter().filter(|entity| {
+                        entity.kind == EntityKind::Helper
+                            && entity.owner == owner
+                            && (wanted_id <= 0 || entity.id == wanted_id)
+                            && entity.life != 0
+                    }).nth(wanted_index).ok_or_else(|| {
+                        EvalError::UnknownFunction(format!("unresolved {kind:?} redirect"))
+                    })?;
+                    let mut helper = CharState::default();
+                    helper.pos = entity.pos;
+                    helper.vel = entity.vel;
+                    helper.anim_no = entity.anim_no;
+                    helper.anim_time = entity.anim_time;
+                    helper.state.no = entity.state_no;
+                    helper.state.time = entity.state_time;
+                    helper.parent_index = Some(owner);
+                    helper.root_index = redirects.chars.get(owner).and_then(|parent| parent.root_index).or(Some(owner));
+                    helper.state_owner_index = Some(owner);
+                    let nested = RedirectContext {
+                        parent: redirects.chars.get(owner),
+                        root: helper.root_index.and_then(|index| redirects.chars.get(index)),
+                        p2: redirects.p2,
+                        state_owner: redirects.chars.get(owner),
+                        chars: redirects.chars,
+                        entities: redirects.entities,
+                        current_index: Some(owner),
+                    };
+                    stack.push(run_with_redirects(expr, &helper, &nested)?);
+                    pc += 1;
+                    continue;
                 }
+
+                let target_index = match kind {
+                    RedirectKind::Player | RedirectKind::PlayerIndex => {
+                        usize::try_from(arg(0, -1)).ok().filter(|index| *index < redirects.chars.len())
+                    }
+                    RedirectKind::PlayerId => {
+                        let id = arg(0, -1);
+                        redirects.chars.iter().position(|candidate| candidate.player_id == Some(id))
+                    }
+                    RedirectKind::Target => {
+                        let wanted_id = arg(0, -1);
+                        usize::try_from(arg(1, 0)).ok().and_then(|wanted_index| {
+                            ch.targets.iter().copied().filter(|target| {
+                                wanted_id < 0 || ch.target_hit_ids.get(target).copied() == Some(wanted_id)
+                            }).nth(wanted_index)
+                        })
+                    }
+                    _ => None,
+                };
                 let target = match kind {
                     RedirectKind::Parent => redirects.parent,
                     RedirectKind::Root => redirects.root,
-                    RedirectKind::P2 => redirects.p2,
+                    RedirectKind::P2 | RedirectKind::Enemy | RedirectKind::EnemyNear => redirects.p2,
                     RedirectKind::StateOwner => redirects.state_owner,
-                    _ => None,
-                }
-                .ok_or_else(|| EvalError::UnknownFunction(format!("unresolved {kind:?} redirect")))?;
-                let nested = RedirectContext { p2: Some(ch), ..RedirectContext::default() };
+                    RedirectKind::Player | RedirectKind::PlayerIndex | RedirectKind::PlayerId | RedirectKind::Target => {
+                        target_index.and_then(|index| redirects.chars.get(index))
+                    }
+                    RedirectKind::Partner => None,
+                    RedirectKind::Helper | RedirectKind::HelperIndex => unreachable!(),
+                }.ok_or_else(|| EvalError::UnknownFunction(format!("unresolved {kind:?} redirect")))?;
+                let nested = RedirectContext {
+                    parent: target.parent_index.and_then(|index| redirects.chars.get(index)),
+                    root: target.root_index.and_then(|index| redirects.chars.get(index)),
+                    p2: Some(ch),
+                    state_owner: target.state_owner_index.and_then(|index| redirects.chars.get(index)),
+                    chars: redirects.chars,
+                    entities: redirects.entities,
+                    current_index: target_index,
+                };
                 stack.push(run_with_redirects(expr, target, &nested)?);
                 pc += 1;
             }
