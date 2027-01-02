@@ -1724,7 +1724,8 @@ fn gethit_landing_still_transitions_after_hittime_expires_in_air() {
     defender.hitstun = 1;
     defender.state.no = 5020;
     defender.state.change_state_type(ikemen_vm::StateType::A);
-    defender.state.physics = ikemen_vm::StateType::A;
+    defender.state.change_move_type(ikemen_vm::MoveType::H);
+    defender.state.physics = ikemen_vm::StateType::N;
     let index = sim.add_char(defender);
 
     sim.tick().unwrap();
