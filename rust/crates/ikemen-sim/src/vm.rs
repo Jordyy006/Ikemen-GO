@@ -94,9 +94,15 @@ pub fn run_with_redirects(
                         continue;
                     }
                     let owner = redirects.current_index.ok_or_else(|| {
-                        EvalError::UnknownFunction("helper redirect without current character".to_string())
+                        EvalError::UnknownFunction(
+                            "helper redirect without current character".to_string(),
+                        )
                     })?;
-                    let wanted_id = if *kind == RedirectKind::Helper { arg(0, -1) } else { -1 };
+                    let wanted_id = if *kind == RedirectKind::Helper {
+                        arg(0, -1)
+                    } else {
+                        -1
+                    };
                     let wanted_index = if *kind == RedirectKind::Helper {
                         usize::try_from(arg(1, 0)).ok()
                     } else {
