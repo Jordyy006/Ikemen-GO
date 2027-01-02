@@ -68,7 +68,11 @@ fn emit(expr: &Expr, out: &mut Vec<Op>) {
         }
         Expr::Redirect { kind, args, expr } => {
             let args = args.iter().map(compile).collect();
-            out.push(Op::Redirect { kind: *kind, args, expr: compile(expr) });
+            out.push(Op::Redirect {
+                kind: *kind,
+                args,
+                expr: compile(expr),
+            });
         }
         Expr::Binary {
             op: BinOp::LogicalAnd,
