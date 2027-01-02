@@ -788,7 +788,7 @@ fn expr_to_source(e: &Expr) -> String {
                 )
             };
             format!("{prefix}, {}", expr_to_source(expr))
-        },
+        }
     }
 }
 
