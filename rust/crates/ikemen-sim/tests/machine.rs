@@ -922,6 +922,51 @@ trigger1 = p2, stateno = 300
 }
 
 #[test]
+fn parent_root_and_stateowner_redirect_triggers_read_the_owner() {
+    let cns = "\\
+[Statedef 1]
+physics = N
+[State 1, parent]
+type = VarSet
+v = 0
+value = 1
+trigger1 = parent, life > 0
+[State 1, root]
+type = VarSet
+v = 1
+value = 1
+trigger1 = root, life > 0
+[State 1, owner]
+type = VarSet
+v = 2
+value = 1
+trigger1 = stateowner, life > 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let parent = CharState {
+        life: 250,
+        ..CharState::default()
+    };
+    let parent_index = sim.add_char(parent);
+    let mut helper = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    helper.state.no = 1;
+    helper.parent_index = Some(parent_index);
+    helper.root_index = Some(parent_index);
+    helper.state_owner_index = Some(parent_index);
+    let helper_index = sim.add_char(helper);
+
+    sim.tick().unwrap();
+
+    assert_eq!(sim.chars[helper_index].vars[0], 1);
+    assert_eq!(sim.chars[helper_index].vars[1], 1);
+    assert_eq!(sim.chars[helper_index].vars[2], 1);
+}
+
+#[test]
 fn command_and_animelem_triggers() {
     let cns = "\
 [Statedef 1]
