@@ -694,8 +694,12 @@ fn apply_with_redirects(
             ch.guard_count = 0;
             let pauses = match ctrl.params_csv.get("pausetime").map(Vec::as_slice) {
                 Some([attacker, defender]) => [
-                    vm::run_with_redirects(attacker, ch, redirects)?.as_i32().max(0),
-                    vm::run_with_redirects(defender, ch, redirects)?.as_i32().max(0),
+                    vm::run_with_redirects(attacker, ch, redirects)?
+                        .as_i32()
+                        .max(0),
+                    vm::run_with_redirects(defender, ch, redirects)?
+                        .as_i32()
+                        .max(0),
                 ],
                 Some([attacker]) => {
                     let value = vm::run(attacker, ch)?.as_i32().max(0);
@@ -712,7 +716,7 @@ fn apply_with_redirects(
             };
             let parse_vel = |name: &str| -> Result<Option<[f32; 2]>, EvalError> {
                 match ctrl.params_csv.get(name).map(Vec::as_slice) {
-                    Some([x, y]) => Ok(Some([vm::run_with_redirects(x, ch, redirects)?.as_f32(), vm::run(y, ch)?.as_f32()])),
+                    Some([x, y]) => Ok(Some([vm::run_with_redirects(x, ch, redirects)?.as_f32(), vm::run_with_redirects(y, ch, redirects)?.as_f32()])),
                     _ => Ok(None),
                 }
             };
@@ -2675,7 +2679,6 @@ impl Sim {
             }
         }
     }
-
 }
 
 /// Applies a `Target*` controller: triggers are already checked. Targets are
