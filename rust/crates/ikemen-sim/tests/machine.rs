@@ -387,7 +387,7 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
         ..CharState::default()
     };
     attacker.vars[3] = 17;
-    guarded.add_char(attacker);
+    let guarded_attacker = guarded.add_char(attacker);
     let defender = CharState {
         life: 100,
         pos: [20.0, 0.0],
@@ -400,6 +400,8 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
         guarded.tick().unwrap();
     }
     assert_eq!(guarded.chars[guarded_index].life, 78);
+    assert!(guarded.chars[guarded_attacker].move_contact_time.abs() > 0);
+    assert_eq!(guarded.chars[guarded_attacker].move_contact_type, 1);
 
     // The same HitDef must still use the first component for an ordinary hit.
     let mut normal = Sim::new(table);
@@ -410,7 +412,7 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
         ..CharState::default()
     };
     attacker.vars[3] = 17;
-    normal.add_char(attacker);
+    let normal_attacker = normal.add_char(attacker);
     let defender = CharState {
         life: 100,
         pos: [20.0, 0.0],
@@ -422,6 +424,8 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
         normal.tick().unwrap();
     }
     assert_eq!(normal.chars[normal_index].life, 70);
+    assert!(normal.chars[normal_attacker].move_contact_time.abs() > 0);
+    assert_eq!(normal.chars[normal_attacker].move_contact_type, 0);
 }
 
 #[test]
