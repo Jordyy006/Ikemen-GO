@@ -169,12 +169,21 @@ pub fn run_with_redirects(
                     }
                     RedirectKind::Partner => None,
                     RedirectKind::Helper | RedirectKind::HelperIndex => unreachable!(),
-                }.ok_or_else(|| EvalError::UnknownFunction(format!("unresolved {kind:?} redirect")))?;
+                }
+                .ok_or_else(|| {
+                    EvalError::UnknownFunction(format!("unresolved {kind:?} redirect"))
+                })?;
                 let nested = RedirectContext {
-                    parent: target.parent_index.and_then(|index| redirects.chars.get(index)),
-                    root: target.root_index.and_then(|index| redirects.chars.get(index)),
+                    parent: target
+                        .parent_index
+                        .and_then(|index| redirects.chars.get(index)),
+                    root: target
+                        .root_index
+                        .and_then(|index| redirects.chars.get(index)),
                     p2: Some(ch),
-                    state_owner: target.state_owner_index.and_then(|index| redirects.chars.get(index)),
+                    state_owner: target
+                        .state_owner_index
+                        .and_then(|index| redirects.chars.get(index)),
                     chars: redirects.chars,
                     entities: redirects.entities,
                     current_index: target_index,
