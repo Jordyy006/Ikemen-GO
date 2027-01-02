@@ -400,7 +400,7 @@ fn knockback_falls_and_enters_common_ground_impact_state() {
     assert!(sim.chars[ib].hitstun > 0);
 
     let mut guard = 0;
-    while sim.chars[ib].state.no != 0 && guard < 80 {
+    while sim.chars[ib].state.no != 5100 && guard < 80 {
         sim.tick().unwrap();
         guard += 1;
     }
