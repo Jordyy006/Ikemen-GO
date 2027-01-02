@@ -947,6 +947,11 @@ type = VarSet
 v = 2
 value = 1
 trigger1 = stateowner, life > 0
+[State 1, parent value]
+type = VarSet
+v = 3
+value = parent, life
+trigger1 = 1
 ";
     let table = compiled(cns);
     let mut sim = Sim::new(table);
@@ -970,6 +975,7 @@ trigger1 = stateowner, life > 0
     assert_eq!(sim.chars[helper_index].vars[0], 1);
     assert_eq!(sim.chars[helper_index].vars[1], 1);
     assert_eq!(sim.chars[helper_index].vars[2], 1);
+    assert_eq!(sim.chars[helper_index].vars[3], 250);
 }
 
 #[test]
@@ -1012,6 +1018,10 @@ type = VarSet
 v = 6
 value = 1
 trigger1 = helperindex(1), stateno = 5
+[State 1, target life add]
+type = TargetLifeAdd
+value = playerid(42), life
+trigger1 = target(77, 0), life > 0
 ";
     let table = compiled(cns);
     let mut sim = Sim::new(table);
@@ -1052,6 +1062,7 @@ trigger1 = helperindex(1), stateno = 5
     for index in 0..7 {
         assert_eq!(sim.chars[attacker_index].vars[index], 1, "redirect {index}");
     }
+    assert_eq!(sim.chars[target_index].life, 500);
 }
 
 #[test]
