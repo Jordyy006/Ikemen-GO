@@ -85,7 +85,8 @@ pub fn run_with_redirects(
                     .iter()
                     .map(|ops| run_with_redirects(ops, ch, redirects).map(|value| value.as_i32()))
                     .collect::<Result<Vec<_>, _>>()?;
-                let arg = |index: usize, default: i32| values.get(index).copied().unwrap_or(default);
+                let arg =
+                    |index: usize, default: i32| values.get(index).copied().unwrap_or(default);
 
                 if matches!(kind, RedirectKind::Helper | RedirectKind::HelperIndex) {
                     if *kind == RedirectKind::HelperIndex && arg(0, 0) <= 0 {
