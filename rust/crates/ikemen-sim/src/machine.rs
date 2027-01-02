@@ -306,6 +306,8 @@ impl StateTable {
                         let arity = csv_arity(&ctrl.name, name);
                         let sources = if arity > 1 {
                             split_csv_params(raw, arity)
+                        } else if is_redirect_expression(raw) {
+                            vec![raw.trim().to_string()]
                         } else {
                             // Single-value params ignore trailing CSV values
                             // until those components are implemented, without
@@ -407,6 +409,34 @@ fn split_csv_params(raw: &str, limit: usize) -> Vec<String> {
         parts.push(tail.to_string());
     }
     parts
+}
+
+fn is_redirect_expression(raw: &str) -> bool {
+    let parts = split_csv_params(raw, 2);
+    if parts.len() < 2 {
+        return false;
+    }
+    let prefix = parts[0].trim().to_ascii_lowercase();
+    [
+        "parent",
+        "root",
+        "p2",
+        "stateowner",
+        "helper",
+        "target",
+        "partner",
+        "enemy",
+        "enemynear",
+        "playerid",
+        "player",
+        "playerindex",
+        "helperindex",
+    ]
+    .iter()
+    .any(|name| {
+        prefix == *name
+            || (prefix.starts_with(&format!("{name}(")) && prefix.ends_with(')'))
+    })
 }
 
 /// Result of running one compiled controller.
