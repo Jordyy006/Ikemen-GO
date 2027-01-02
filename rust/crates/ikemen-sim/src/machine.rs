@@ -2356,6 +2356,8 @@ impl Sim {
     /// Helpers run a reduced state machine on their owner's state table:
     /// state `anim`, controllers, `ChangeState` and velocity integration.
     fn tick_helpers(&mut self) {
+        let redirect_chars = self.chars.clone();
+        let redirect_entities = self.entities.clone();
         for idx in 0..self.entities.len() {
             if self.entities[idx].kind != EntityKind::Helper {
                 continue;
@@ -2412,14 +2414,33 @@ impl Sim {
                     if ctrl.name.starts_with("target") {
                         continue;
                     }
-                    let root_index = self.chars[owner].root_index.unwrap_or(owner);
+                    let owner_char = &redirect_chars[owner];
+                    let root_index = owner_char.root_index.unwrap_or(owner);
+                    let p2 = redirect_chars
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, candidate)| {
+                            *index != owner
+                                && candidate.life > 0
+                                && candidate.team_side.is_some_and(|side| {
+                                    owner_char.team_side.is_some_and(|owner_side| side != owner_side)
+                                })
+                        })
+                        .min_by(|(_, left), (_, right)| {
+                            let distance = |candidate: &CharState| {
+                                (candidate.pos[0] - ch.pos[0]).powi(2)
+                                    + (candidate.pos[1] - ch.pos[1]).powi(2)
+                            };
+                            distance(left).total_cmp(&distance(right))
+                        })
+                        .map(|(_, candidate)| candidate);
                     let redirects = vm::RedirectContext {
-                        parent: Some(&self.chars[owner]),
-                        root: self.chars.get(root_index),
-                        p2: self.p2_for(owner),
-                        state_owner: self.chars.get(root_index),
-                        chars: &self.chars,
-                        entities: &self.entities,
+                        parent: Some(owner_char),
+                        root: redirect_chars.get(root_index),
+                        p2,
+                        state_owner: redirect_chars.get(root_index),
+                        chars: &redirect_chars,
+                        entities: &redirect_entities,
                         current_index: Some(owner),
                     };
                     if check_triggers(ctrl, &ch, &redirects, &mut self.warnings) {
