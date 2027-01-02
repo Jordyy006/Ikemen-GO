@@ -434,8 +434,7 @@ fn is_redirect_expression(raw: &str) -> bool {
     ]
     .iter()
     .any(|name| {
-        prefix == *name
-            || (prefix.starts_with(&format!("{name}(")) && prefix.ends_with(')'))
+        prefix == *name || (prefix.starts_with(&format!("{name}(")) && prefix.ends_with(')'))
     })
 }
 
