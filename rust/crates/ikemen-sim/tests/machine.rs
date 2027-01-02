@@ -1068,8 +1068,8 @@ trigger1 = target(77, 0), life > 0
 
     sim.tick().unwrap();
 
-    for index in 0..7 {
-        assert_eq!(sim.chars[attacker_index].vars[index], 1, "redirect {index}");
+    for (index, value) in sim.chars[attacker_index].vars.iter().take(7).enumerate() {
+        assert_eq!(*value, 1, "redirect {index}");
     }
     assert_eq!(sim.chars[target_index].life, 500);
 }
