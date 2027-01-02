@@ -72,6 +72,9 @@ pub fn eval(expr: &Expr, ch: &CharState) -> Result<Value, EvalError> {
             Ok(eval_unary_value(*op, v))
         }
         Expr::Binary { op, left, right } => eval_binary(*op, left, right, ch),
+        Expr::Redirect { kind, expr, .. } => {
+            Err(EvalError::UnknownFunction(format!("{kind:?} redirect requires simulation context")))
+        }
         Expr::Call { name, args } => {
             let mut values = Vec::with_capacity(args.len());
             for a in args {
