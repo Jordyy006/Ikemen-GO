@@ -1164,7 +1164,8 @@ trigger1 = parent, life > 0
 
     sim.tick().unwrap();
 
-    assert_eq!(sim.chars[index].vars[0], 1);
+    // A root player has no Root target; StateOwner still resolves to itself.
+    assert_eq!(sim.chars[index].vars[0], 0);
     assert_eq!(sim.chars[index].vars[1], 1);
     assert_eq!(sim.chars[index].vars[2], 0);
 }
