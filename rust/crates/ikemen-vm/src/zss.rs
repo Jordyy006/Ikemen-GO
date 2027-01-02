@@ -16,7 +16,7 @@ use ikemen_def::IniSection;
 use thiserror::Error;
 
 use crate::cns::{normalize_expr, CnsFile, Controller, StateDef, StateEntry, Trigger};
-use crate::expr::{parse_expression, BinOp, Expr, UnaryOp};
+use crate::expr::{parse_expression, BinOp, Expr, RedirectKind, UnaryOp};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ZssError {
@@ -760,6 +760,35 @@ fn expr_to_source(e: &Expr) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Expr::Redirect { kind, args, expr } => {
+            let name = match kind {
+                RedirectKind::Parent => "parent",
+                RedirectKind::Root => "root",
+                RedirectKind::P2 => "p2",
+                RedirectKind::StateOwner => "stateowner",
+                RedirectKind::Helper => "helper",
+                RedirectKind::Target => "target",
+                RedirectKind::Partner => "partner",
+                RedirectKind::Enemy => "enemy",
+                RedirectKind::EnemyNear => "enemynear",
+                RedirectKind::PlayerId => "playerid",
+                RedirectKind::Player => "player",
+                RedirectKind::PlayerIndex => "playerindex",
+                RedirectKind::HelperIndex => "helperindex",
+            };
+            let prefix = if args.is_empty() {
+                name.to_string()
+            } else {
+                format!(
+                    "{name}({})",
+                    args.iter()
+                        .map(expr_to_source)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            format!("{prefix}, {}", expr_to_source(expr))
+        },
     }
 }
 
