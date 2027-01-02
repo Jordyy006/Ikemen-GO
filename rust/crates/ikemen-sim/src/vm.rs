@@ -131,25 +131,27 @@ pub fn run_with_redirects(
                         pc += 1;
                         continue;
                     };
-                    let mut helper = CharState::default();
-                    helper.pos = entity.pos;
-                    helper.vel = entity.vel;
-                    helper.anim_no = entity.anim_no;
-                    helper.anim_time = entity.anim_time;
-                    helper.state.no = entity.state_no;
-                    helper.state.time = entity.state_time;
-                    helper.team_side = redirects
-                        .chars
-                        .get(owner)
-                        .and_then(|parent| parent.team_side);
-                    helper.parent_index = Some(owner);
                     let root_index = redirects
                         .chars
                         .get(owner)
                         .and_then(|parent| parent.root_index)
                         .unwrap_or(owner);
-                    helper.root_index = Some(root_index);
-                    helper.state_owner_index = Some(root_index);
+                    let mut helper = CharState {
+                        pos: entity.pos,
+                        vel: entity.vel,
+                        anim_no: entity.anim_no,
+                        anim_time: entity.anim_time,
+                        team_side: redirects
+                            .chars
+                            .get(owner)
+                            .and_then(|parent| parent.team_side),
+                        parent_index: Some(owner),
+                        root_index: Some(root_index),
+                        state_owner_index: Some(root_index),
+                        ..CharState::default()
+                    };
+                    helper.state.no = entity.state_no;
+                    helper.state.time = entity.state_time;
                     let nested = RedirectContext {
                         parent: redirects.chars.get(owner),
                         root: redirects.chars.get(root_index),
