@@ -702,7 +702,9 @@ fn apply_with_redirects(
                         .max(0),
                 ],
                 Some([attacker]) => {
-                    let value = vm::run_with_redirects(attacker, ch, redirects)?.as_i32().max(0);
+                    let value = vm::run_with_redirects(attacker, ch, redirects)?
+                        .as_i32()
+                        .max(0);
                     [value, value]
                 }
                 _ => [3, 3],
