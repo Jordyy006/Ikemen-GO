@@ -109,6 +109,12 @@ pub struct HitBySlot {
     pub player_no: Option<usize>,
     /// Engine player ID constraint (distinct from player number).
     pub player_id: Option<i32>,
+    /// Character index of the helper's immediate parent, when applicable.
+    pub parent_index: Option<usize>,
+    /// Character index of the root character for helper contexts.
+    pub root_index: Option<usize>,
+    /// Character index owning the currently executing state.
+    pub state_owner_index: Option<usize>,
     /// Stacked slots use OR between themselves; non-stacked slots use AND.
     pub stack: bool,
 }
@@ -296,6 +302,9 @@ impl Default for CharState {
             vel: [0.0, 0.0],
             facing: 1.0,
             player_id: None,
+            parent_index: None,
+            root_index: None,
+            state_owner_index: None,
             anim_remaining: 0,
             life: 0,
             power: 0,
