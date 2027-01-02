@@ -1857,16 +1857,18 @@ impl Sim {
             if !ready {
                 continue;
             }
-            let enemy = self.p2_for(i);
-let redirects = vm::RedirectContext {
-    parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
-    root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
-    p2: enemy,
-    state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
-                chars: &self.chars,
-                entities: &self.entities,
+            let redirect_chars = self.chars.clone();
+            let redirect_entities = self.entities.clone();
+            let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
+            let redirects = vm::RedirectContext {
+                parent: self.chars[i].parent_index.and_then(|index| redirect_chars.get(index)),
+                root: self.chars[i].root_index.and_then(|index| redirect_chars.get(index)),
+                p2: p2_id.and_then(|id| redirect_chars.iter().find(|candidate| candidate.player_id == Some(id))),
+                state_owner: self.chars[i].state_owner_index.and_then(|index| redirect_chars.get(index)),
+                chars: &redirect_chars,
+                entities: &redirect_entities,
                 current_index: Some(i),
-};
+            };
 if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                 continue;
             }
@@ -1877,9 +1879,9 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     ctrl.persistent
                 };
             let result = if ctrl.name.starts_with("target") {
-                run_target_controller(ctrl, &mut self.chars, i)
+                run_target_controller(ctrl, &mut self.chars, i, &redirects)
             } else {
-                apply(ctrl, &mut self.chars[i])
+                apply_with_redirects(ctrl, &mut self.chars[i], &redirects)
             };
             if let Err(e) = result {
                 self.warnings.insert(e.to_string());
@@ -1925,16 +1927,18 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                 if !ready {
                     continue;
                 }
-                let enemy = self.p2_for(i);
-let redirects = vm::RedirectContext {
-    parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
-    root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
-    p2: enemy,
-    state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
-                chars: &self.chars,
-                entities: &self.entities,
+                let redirect_chars = self.chars.clone();
+            let redirect_entities = self.entities.clone();
+            let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
+            let redirects = vm::RedirectContext {
+                parent: self.chars[i].parent_index.and_then(|index| redirect_chars.get(index)),
+                root: self.chars[i].root_index.and_then(|index| redirect_chars.get(index)),
+                p2: p2_id.and_then(|id| redirect_chars.iter().find(|candidate| candidate.player_id == Some(id))),
+                state_owner: self.chars[i].state_owner_index.and_then(|index| redirect_chars.get(index)),
+                chars: &redirect_chars,
+                entities: &redirect_entities,
                 current_index: Some(i),
-};
+            };
 if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
@@ -1944,9 +1948,9 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     ctrl.persistent
                 };
                 let result = if ctrl.name.starts_with("target") {
-                    run_target_controller(ctrl, &mut self.chars, i)
+                    run_target_controller(ctrl, &mut self.chars, i, &redirects)
                 } else {
-                    apply(ctrl, &mut self.chars[i])
+                    apply_with_redirects(ctrl, &mut self.chars[i], &redirects)
                 };
                 if let Err(e) = result {
                     self.warnings.insert(e.to_string());
@@ -2056,16 +2060,18 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     ch.anim_remaining = remaining;
                     ch.anim_elem = elem;
                 }
-                let enemy = self.p2_for(i);
-let redirects = vm::RedirectContext {
-    parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
-    root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
-    p2: enemy,
-    state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
-                chars: &self.chars,
-                entities: &self.entities,
+                let redirect_chars = self.chars.clone();
+            let redirect_entities = self.entities.clone();
+            let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
+            let redirects = vm::RedirectContext {
+                parent: self.chars[i].parent_index.and_then(|index| redirect_chars.get(index)),
+                root: self.chars[i].root_index.and_then(|index| redirect_chars.get(index)),
+                p2: p2_id.and_then(|id| redirect_chars.iter().find(|candidate| candidate.player_id == Some(id))),
+                state_owner: self.chars[i].state_owner_index.and_then(|index| redirect_chars.get(index)),
+                chars: &redirect_chars,
+                entities: &redirect_entities,
                 current_index: Some(i),
-};
+            };
 if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
@@ -2075,9 +2081,9 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     ctrl.persistent
                 };
                 let result = if ctrl.name.starts_with("target") {
-                    run_target_controller(ctrl, &mut self.chars, i)
+                    run_target_controller(ctrl, &mut self.chars, i, &redirects)
                 } else {
-                    apply(ctrl, &mut self.chars[i])
+                    apply_with_redirects(ctrl, &mut self.chars[i], &redirects)
                 };
                 if let Err(e) = result {
                     self.warnings.insert(e.to_string());
@@ -2407,7 +2413,7 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                         current_index: Some(owner),
                     };
                     if check_triggers(ctrl, &ch, &redirects, &mut self.warnings) {
-                        let _ = apply(ctrl, &mut ch);
+                        let _ = apply_with_redirects(ctrl, &mut ch, &redirects);
                         if ch.pending_state.is_some() {
                             break;
                         }
