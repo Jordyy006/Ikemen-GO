@@ -1841,15 +1841,25 @@ impl Sim {
             let redirect_entities = self.entities.clone();
             let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
             let redirects = vm::RedirectContext {
-                parent: self.chars[i].parent_index.and_then(|index| redirect_chars.get(index)),
-                root: self.chars[i].root_index.and_then(|index| redirect_chars.get(index)),
-                p2: p2_id.and_then(|id| redirect_chars.iter().find(|candidate| candidate.player_id == Some(id))),
-                state_owner: self.chars[i].state_owner_index.and_then(|index| redirect_chars.get(index)),
+                parent: self.chars[i]
+                    .parent_index
+                    .and_then(|index| redirect_chars.get(index)),
+                root: self.chars[i]
+                    .root_index
+                    .and_then(|index| redirect_chars.get(index)),
+                p2: p2_id.and_then(|id| {
+                    redirect_chars
+                        .iter()
+                        .find(|candidate| candidate.player_id == Some(id))
+                }),
+                state_owner: self.chars[i]
+                    .state_owner_index
+                    .and_then(|index| redirect_chars.get(index)),
                 chars: &redirect_chars,
                 entities: &redirect_entities,
                 current_index: Some(i),
             };
-if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
+            if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                 continue;
             }
             self.chars[i].common_state_ps.get_mut(&common_no).unwrap()[index] =
@@ -1911,15 +1921,25 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
             let redirect_entities = self.entities.clone();
             let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
             let redirects = vm::RedirectContext {
-                parent: self.chars[i].parent_index.and_then(|index| redirect_chars.get(index)),
-                root: self.chars[i].root_index.and_then(|index| redirect_chars.get(index)),
-                p2: p2_id.and_then(|id| redirect_chars.iter().find(|candidate| candidate.player_id == Some(id))),
-                state_owner: self.chars[i].state_owner_index.and_then(|index| redirect_chars.get(index)),
+                parent: self.chars[i]
+                    .parent_index
+                    .and_then(|index| redirect_chars.get(index)),
+                root: self.chars[i]
+                    .root_index
+                    .and_then(|index| redirect_chars.get(index)),
+                p2: p2_id.and_then(|id| {
+                    redirect_chars
+                        .iter()
+                        .find(|candidate| candidate.player_id == Some(id))
+                }),
+                state_owner: self.chars[i]
+                    .state_owner_index
+                    .and_then(|index| redirect_chars.get(index)),
                 chars: &redirect_chars,
                 entities: &redirect_entities,
                 current_index: Some(i),
             };
-if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
+                if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
                 self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
@@ -2044,15 +2064,25 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
             let redirect_entities = self.entities.clone();
             let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
             let redirects = vm::RedirectContext {
-                parent: self.chars[i].parent_index.and_then(|index| redirect_chars.get(index)),
-                root: self.chars[i].root_index.and_then(|index| redirect_chars.get(index)),
-                p2: p2_id.and_then(|id| redirect_chars.iter().find(|candidate| candidate.player_id == Some(id))),
-                state_owner: self.chars[i].state_owner_index.and_then(|index| redirect_chars.get(index)),
+                parent: self.chars[i]
+                    .parent_index
+                    .and_then(|index| redirect_chars.get(index)),
+                root: self.chars[i]
+                    .root_index
+                    .and_then(|index| redirect_chars.get(index)),
+                p2: p2_id.and_then(|id| {
+                    redirect_chars
+                        .iter()
+                        .find(|candidate| candidate.player_id == Some(id))
+                }),
+                state_owner: self.chars[i]
+                    .state_owner_index
+                    .and_then(|index| redirect_chars.get(index)),
                 chars: &redirect_chars,
                 entities: &redirect_entities,
                 current_index: Some(i),
             };
-if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
+                if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
                 self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
