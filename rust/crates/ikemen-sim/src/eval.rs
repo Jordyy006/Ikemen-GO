@@ -368,6 +368,10 @@ pub(crate) fn apply_call(name: &str, args: &[Value], ch: &CharState) -> Result<V
             let hit = ch.commands.iter().any(|c| c.eq_ignore_ascii_case(wanted));
             Ok(Value::Int(i32::from(hit)))
         }
+        "hitcount" => Value::Int(ch.hit_count),
+        "uniqhitcount" => Value::Int(ch.uniq_hit_count),
+        "numtarget" => Value::Int(ch.targets.len() as i32),
+        "guardcount" => Value::Int(ch.guard_count),
         "movecontact" => Value::Int(if ch.move_contact_type == 2 {
             0
         } else {
