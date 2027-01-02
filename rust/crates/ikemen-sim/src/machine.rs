@@ -716,11 +716,9 @@ fn apply_with_redirects(
                 .unwrap_or(12)
                 .max(0);
             let fall = param_i32_with_redirects(ctrl, "fall", ch, redirects)?.unwrap_or(0) != 0;
-            ch.move_contact_time = 0;
-            ch.move_contact_type = 0;
-            ch.hit_count = 0;
-            ch.uniq_hit_count = 0;
-            ch.guard_count = 0;
+            // Do not clear move-contact data when re-evaluating an active
+            // HitDef after hitpause. The engine ages MoveContact independently;
+            // MoveHitReset is the explicit controller that clears this window.
             let pauses = match ctrl.params_csv.get("pausetime").map(Vec::as_slice) {
                 Some([attacker, defender]) => [
                     vm::run_with_redirects(attacker, ch, redirects)?
