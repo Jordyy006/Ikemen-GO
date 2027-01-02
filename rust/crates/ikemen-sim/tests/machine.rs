@@ -365,9 +365,9 @@ physics = N
 anim = 5000
 
 [Statedef 5100]
-type = S
+type = L
 movetype = H
-physics = S
+physics = N
 anim = 5100
 "
 }
@@ -461,6 +461,8 @@ fn knockback_falls_and_enters_common_ground_impact_state() {
     assert_eq!(sim.chars[ib].pos[1], 0.0);
     assert_eq!(sim.chars[ib].vel, [-2.0, 0.0]);
     assert_eq!(sim.chars[ib].anim_no, 5100);
+    assert_eq!(sim.chars[ib].state.state_type, ikemen_vm::StateType::L);
+    assert_eq!(sim.chars[ib].state.physics, ikemen_vm::StateType::N);
     assert!(sim.chars[ib].pos[0] > 20.0, "knockback moved the defender");
 }
 
@@ -1739,7 +1741,7 @@ fn hitdef_compiles_runtime_pause_and_velocity_components() {
 #[test]
 fn airborne_hit_reaction_enters_common_ground_impact_state() {
     let table = compiled(
-        "[Statedef 0]\ntype = S\nphysics = S\nanim = 0\n[Statedef 5100]\ntype = S\nmovetype = H\nphysics = S\nanim = 5100\n",
+        "[Statedef 0]\ntype = S\nphysics = S\nanim = 0\n[Statedef 5100]\ntype = L\nmovetype = H\nphysics = N\nanim = 5100\n",
     );
     let mut sim = Sim::new(table);
     let mut defender = CharState {
