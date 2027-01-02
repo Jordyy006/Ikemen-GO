@@ -165,7 +165,7 @@ pub fn run_with_redirects(
                 }
 
                 let target_index = match kind {
-                    RedirectKind::Player => usize::try_from(arg(0, 1) - 1)
+                    RedirectKind::Player => usize::try_from(arg(0, 1).saturating_sub(1))
                         .ok()
                         .filter(|index| *index < redirects.chars.len()),
                     RedirectKind::PlayerIndex => usize::try_from(arg(0, -1))
