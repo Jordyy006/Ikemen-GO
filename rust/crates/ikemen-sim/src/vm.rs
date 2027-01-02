@@ -136,7 +136,10 @@ pub fn run_with_redirects(
                 }
 
                 let target_index = match kind {
-                    RedirectKind::Player | RedirectKind::PlayerIndex => {
+                    RedirectKind::Player => {
+                        usize::try_from(arg(0, 1) - 1).ok().filter(|index| *index < redirects.chars.len())
+                    }
+                    RedirectKind::PlayerIndex => {
                         usize::try_from(arg(0, -1)).ok().filter(|index| *index < redirects.chars.len())
                     }
                     RedirectKind::PlayerId => {
@@ -156,7 +159,10 @@ pub fn run_with_redirects(
                 let target = match kind {
                     RedirectKind::Parent => redirects.parent,
                     RedirectKind::Root => redirects.root,
-                    RedirectKind::P2 | RedirectKind::Enemy | RedirectKind::EnemyNear => redirects.p2,
+                    RedirectKind::P2 => redirects.p2,
+                    RedirectKind::Enemy | RedirectKind::EnemyNear => {
+                        (arg(0, 0) == 0).then_some(redirects.p2).flatten()
+                    },
                     RedirectKind::StateOwner => redirects.state_owner,
                     RedirectKind::Player | RedirectKind::PlayerIndex | RedirectKind::PlayerId | RedirectKind::Target => {
                         target_index.and_then(|index| redirects.chars.get(index))
