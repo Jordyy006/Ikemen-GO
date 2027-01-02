@@ -1606,7 +1606,7 @@ impl Sim {
                     .retain(|e| !(e.kind == EntityKind::Explod && e.owner == i));
             }
         }
-        self.apply_physics();
+        self.apply_physics()?;
         self.push_and_clamp();
         for (i, was_hitpaused) in hitpaused_this_tick.iter().copied().enumerate() {
             if was_hitpaused {
@@ -2103,8 +2103,9 @@ impl Sim {
         Ok(())
     }
 
-    fn apply_physics(&mut self) {
-        for ch in &mut self.chars {
+    fn apply_physics(&mut self) -> Result<(), EvalError> {
+        let mut landed = Vec::new();
+        for (index, ch) in self.chars.iter_mut().enumerate() {
             let gravity = if ch.gravity > 0.0 {
                 ch.gravity
             } else {
@@ -2127,11 +2128,13 @@ impl Sim {
                     ch.vel = [0.0, 0.0];
                     ch.hitstun = 0;
                     ch.state.prev_no = ch.state.no;
-                    ch.state.no = 0;
+                    // Standard common-state landing reaction. State 5100
+                    // owns the character-specific ground-impact/lie-down
+                    // behavior; do not silently reset to the idle state.
+                    ch.state.no = 5100;
                     ch.state.time = 0;
                     ch.state.ps.clear();
-                    ch.anim_no = 0;
-                    ch.anim_time = 0;
+                    landed.push(index);
                 }
                 continue;
             }
@@ -2158,6 +2161,13 @@ impl Sim {
                 _ => {}
             }
         }
+        // Apply the destination StateDef after releasing the mutable character
+        // iteration, so its state type, move type, physics, animation and ctrl
+        // settings take effect on the landing frame.
+        for index in landed {
+            self.enter_state(index)?;
+        }
+        Ok(())
     }
 
     /// Idle characters face their opponent, overlapping characters push each
