@@ -447,9 +447,21 @@ impl Parser {
                 } else if let Some(kind) = RedirectKind::from_name(&name) {
                     if self.eat_op(",") {
                         let expr = self.parse_bp(0)?;
-                        Ok(Expr::Redirect { kind, args: Vec::new(), expr: Box::new(expr) })
-                    } else if matches!(kind, RedirectKind::Parent | RedirectKind::Root | RedirectKind::P2 | RedirectKind::StateOwner) {
-                        Err(ExprError::UnexpectedToken(format!("missing ',' after {name}")))
+                        Ok(Expr::Redirect {
+                            kind,
+                            args: Vec::new(),
+                            expr: Box::new(expr),
+                        })
+                    } else if matches!(
+                        kind,
+                        RedirectKind::Parent
+                            | RedirectKind::Root
+                            | RedirectKind::P2
+                            | RedirectKind::StateOwner
+                    ) {
+                        Err(ExprError::UnexpectedToken(format!(
+                            "missing ',' after {name}"
+                        )))
                     } else {
                         Ok(Expr::Ident(name))
                     }
