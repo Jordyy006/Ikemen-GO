@@ -88,6 +88,11 @@ pub fn run_with_redirects(
                 let arg = |index: usize, default: i32| values.get(index).copied().unwrap_or(default);
 
                 if matches!(kind, RedirectKind::Helper | RedirectKind::HelperIndex) {
+                    if *kind == RedirectKind::HelperIndex && arg(0, 0) <= 0 {
+                        stack.push(run_with_redirects(expr, ch, redirects)?);
+                        pc += 1;
+                        continue;
+                    }
                     let owner = redirects.current_index.ok_or_else(|| {
                         EvalError::UnknownFunction("helper redirect without current character".to_string())
                     })?;
@@ -95,8 +100,9 @@ pub fn run_with_redirects(
                     let wanted_index = if *kind == RedirectKind::Helper {
                         usize::try_from(arg(1, 0)).ok()
                     } else {
-                        usize::try_from(arg(0, 0)).ok()
-                    }.ok_or_else(|| EvalError::UnknownFunction("negative helper redirect index".to_string()))?;
+                        usize::try_from(arg(0, 0) - 1).ok()
+                    }
+                    .ok_or_else(|| EvalError::UnknownFunction("negative helper redirect index".to_string()))?;
                     let entity = redirects.entities.iter().filter(|entity| {
                         entity.kind == EntityKind::Helper
                             && entity.owner == owner
