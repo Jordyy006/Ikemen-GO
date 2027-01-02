@@ -102,15 +102,22 @@ pub fn run_with_redirects(
                     } else {
                         usize::try_from(arg(0, 0) - 1).ok()
                     }
-                    .ok_or_else(|| EvalError::UnknownFunction("negative helper redirect index".to_string()))?;
-                    let entity = redirects.entities.iter().filter(|entity| {
-                        entity.kind == EntityKind::Helper
-                            && entity.owner == owner
-                            && (wanted_id <= 0 || entity.id == wanted_id)
-                            && entity.life != 0
-                    }).nth(wanted_index).ok_or_else(|| {
-                        EvalError::UnknownFunction(format!("unresolved {kind:?} redirect"))
+                    .ok_or_else(|| {
+                        EvalError::UnknownFunction("negative helper redirect index".to_string())
                     })?;
+                    let entity = redirects
+                        .entities
+                        .iter()
+                        .filter(|entity| {
+                            entity.kind == EntityKind::Helper
+                                && entity.owner == owner
+                                && (wanted_id <= 0 || entity.id == wanted_id)
+                                && entity.life != 0
+                        })
+                        .nth(wanted_index)
+                        .ok_or_else(|| {
+                            EvalError::UnknownFunction(format!("unresolved {kind:?} redirect"))
+                        })?;
                     let mut helper = CharState::default();
                     helper.pos = entity.pos;
                     helper.vel = entity.vel;
