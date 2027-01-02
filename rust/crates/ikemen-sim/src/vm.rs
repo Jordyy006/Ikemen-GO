@@ -31,7 +31,10 @@ pub fn run_with(ops: &[Op], ch: &CharState, enemy: Option<&CharState>) -> Result
     run_with_redirects(
         ops,
         ch,
-        &RedirectContext { p2: enemy, ..RedirectContext::default() },
+        &RedirectContext {
+            p2: enemy,
+            ..RedirectContext::default()
+        },
     )
 }
 
