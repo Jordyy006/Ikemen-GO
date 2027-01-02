@@ -16,7 +16,6 @@ pub struct RedirectContext<'a> {
     pub current_index: Option<usize>,
 }
 
-
 use crate::eval::{
     apply_call, eval_binary_values, eval_ident_with, eval_unary_value, EvalError, Value,
 };
