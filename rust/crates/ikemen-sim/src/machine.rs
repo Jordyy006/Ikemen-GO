@@ -2503,6 +2503,10 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                 if !self.chars[a].targets.contains(&d) && self.chars[a].targets.len() < 8 {
                     self.chars[a].targets.push(d);
                 }
+                self.chars[a].target_hit_ids.insert(
+                    d,
+                    self.chars[a].player_id.unwrap_or(a as i32),
+                );
                 // Guard: a guarding defender facing the attacker blocks the hit
                 // when `guardflag` allows its posture.
                 if self.chars[d].guarding
@@ -2584,6 +2588,10 @@ fn run_target_controller(
                 let idx = (pid - 1) as usize;
                 if idx < chars.len() && idx != i && !chars[i].targets.contains(&idx) {
                     chars[i].targets.push(idx);
+                    chars[i].target_hit_ids.insert(
+                        idx,
+                        chars[idx].player_id.unwrap_or(pid),
+                    );
                 }
             }
         }
@@ -2591,9 +2599,14 @@ fn run_target_controller(
             let exclude = param_i32(ctrl, "excludeid", &chars[i])?;
             let list = &mut chars[i].targets;
             if let Some(ex) = exclude {
+                let removed: Vec<usize> = list.iter().copied().filter(|&t| t as i32 + 1 != ex).collect();
                 list.retain(|&t| t as i32 + 1 == ex);
+                for target in removed {
+                    chars[i].target_hit_ids.remove(&target);
+                }
             } else {
                 list.clear();
+                chars[i].target_hit_ids.clear();
             }
         }
         _ => {
