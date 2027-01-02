@@ -194,7 +194,10 @@ pub fn run_with_redirects(
                     RedirectKind::EnemyNear => select_team_member(false, true, arg(0, 0)),
                     RedirectKind::Partner => select_team_member(true, false, arg(0, 0)),
                     RedirectKind::StateOwner => redirects.state_owner,
-                    RedirectKind::Player | RedirectKind::PlayerIndex | RedirectKind::PlayerId | RedirectKind::Target => {
+                    RedirectKind::Player
+                    | RedirectKind::PlayerIndex
+                    | RedirectKind::PlayerId
+                    | RedirectKind::Target => {
                         target_index.and_then(|index| redirects.chars.get(index))
                     }
                     RedirectKind::Helper | RedirectKind::HelperIndex => unreachable!(),
