@@ -491,6 +491,30 @@ fn param_f32(
     Ok(param(ctrl, name, ch)?.map(|v| v.as_f32()))
 }
 
+fn param_i32_with_redirects(
+    ctrl: &CompiledController,
+    name: &str,
+    ch: &CharState,
+    redirects: &vm::RedirectContext<'_>,
+) -> Result<Option<i32>, EvalError> {
+    match ctrl.params.get(name) {
+        Some(ops) => Ok(Some(vm::run_with_redirects(ops, ch, redirects)?.as_i32())),
+        None => Ok(None),
+    }
+}
+
+fn param_f32_with_redirects(
+    ctrl: &CompiledController,
+    name: &str,
+    ch: &CharState,
+    redirects: &vm::RedirectContext<'_>,
+) -> Result<Option<f32>, EvalError> {
+    match ctrl.params.get(name) {
+        Some(ops) => Ok(Some(vm::run_with_redirects(ops, ch, redirects)?.as_f32())),
+        None => Ok(None),
+    }
+}
+
 /// Raw (non-expression) integer parameter, used by auxiliary controllers.
 fn raw_i32(ctrl: &CompiledController, name: &str) -> Option<i32> {
     ctrl.raw_params
@@ -519,20 +543,28 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
 
 /// Runs the controller itself, triggers already checked.
 fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, EvalError> {
+    apply_with_redirects(ctrl, ch, &vm::RedirectContext::default())
+}
+
+fn apply_with_redirects(
+    ctrl: &CompiledController,
+    ch: &mut CharState,
+    redirects: &vm::RedirectContext<'_>,
+) -> Result<ExecResult, EvalError> {
     match ctrl.name.as_str() {
         // Without custom states from throws, SelfState and ChangeAnim2 behave
         // like ChangeState and ChangeAnim.
         "changestate" | "selfstate" => {
-            let target = param_i32(ctrl, "value", ch)?.unwrap_or(0);
-            if let Some(c) = param_i32(ctrl, "ctrl", ch)? {
+            let target = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
+            if let Some(c) = param_i32_with_redirects(ctrl, "ctrl", ch, redirects)? {
                 ch.ctrl = c != 0;
             }
             ch.pending_state = Some(target);
             Ok(ExecResult::Executed)
         }
         "varset" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             if let Ok(i) = usize::try_from(index) {
                 if let Some(slot) = ch.vars.get_mut(i) {
                     *slot = value;
@@ -541,8 +573,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "fvarset" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0.0);
             if let Ok(i) = usize::try_from(index) {
                 if let Some(slot) = ch.fvars.get_mut(i) {
                     *slot = value;
@@ -551,8 +583,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "varadd" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             if let Ok(i) = usize::try_from(index) {
                 if let Some(slot) = ch.vars.get_mut(i) {
                     *slot = slot.wrapping_add(value);
@@ -561,8 +593,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "fvaradd" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0.0);
             if let Ok(i) = usize::try_from(index) {
                 if let Some(slot) = ch.fvars.get_mut(i) {
                     *slot += value;
@@ -572,55 +604,55 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "velset" => {
             // Only the components that are written change.
-            let x = param_f32(ctrl, "x", ch)?;
-            let y = param_f32(ctrl, "y", ch)?;
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?;
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?;
             ch.vel = [x.unwrap_or(ch.vel[0]), y.unwrap_or(ch.vel[1])];
             Ok(ExecResult::Executed)
         }
         "veladd" => {
-            let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
-            let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?.unwrap_or(0.0);
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?.unwrap_or(0.0);
             ch.vel[0] += x;
             ch.vel[1] += y;
             Ok(ExecResult::Executed)
         }
         "velmul" => {
-            let x = param_f32(ctrl, "x", ch)?.unwrap_or(1.0);
-            let y = param_f32(ctrl, "y", ch)?.unwrap_or(1.0);
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?.unwrap_or(1.0);
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?.unwrap_or(1.0);
             ch.vel[0] *= x;
             ch.vel[1] *= y;
             Ok(ExecResult::Executed)
         }
         "posset" => {
-            let x = param_f32(ctrl, "x", ch)?;
-            let y = param_f32(ctrl, "y", ch)?;
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?;
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?;
             ch.pos = [x.unwrap_or(ch.pos[0]), y.unwrap_or(ch.pos[1])];
             Ok(ExecResult::Executed)
         }
         "posadd" => {
-            let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
-            let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?.unwrap_or(0.0);
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?.unwrap_or(0.0);
             ch.pos[0] += x * ch.facing;
             ch.pos[1] += y;
             Ok(ExecResult::Executed)
         }
         "lifeadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.life = ch.life.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "poweradd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.power = ch.power.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "ctrlset" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.ctrl = v != 0;
             Ok(ExecResult::Executed)
         }
         "changeanim" | "changeanim2" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.anim_no = v;
                 // The tick increments anim_time afterwards, landing on 0.
                 ch.anim_time = -1;
@@ -628,15 +660,15 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "varrangeset" => {
-            let first = param_i32(ctrl, "first", ch)?.unwrap_or(0).max(0) as usize;
-            let last = param_i32(ctrl, "last", ch)?.map(|v| v.max(0) as usize);
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            let first = param_i32_with_redirects(ctrl, "first", ch, redirects)?.unwrap_or(0).max(0) as usize;
+            let last = param_i32_with_redirects(ctrl, "last", ch, redirects)?.map(|v| v.max(0) as usize);
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 let end = last.map_or(ch.vars.len(), |l| (l + 1).min(ch.vars.len()));
                 if let Some(range) = ch.vars.get_mut(first..end) {
                     range.fill(v);
                 }
             }
-            if let Some(v) = param_f32(ctrl, "fvalue", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "fvalue", ch, redirects)? {
                 let end = last.map_or(ch.fvars.len(), |l| (l + 1).min(ch.fvars.len()));
                 if let Some(range) = ch.fvars.get_mut(first..end) {
                     range.fill(v);
@@ -654,19 +686,19 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "null" => Ok(ExecResult::Executed),
         "lifeset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.life = v.max(0);
             }
             Ok(ExecResult::Executed)
         }
         "powerset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.power = v.max(0);
             }
             Ok(ExecResult::Executed)
         }
         "hitdef" => {
-            let damage = param_i32(ctrl, "damage", ch)?.unwrap_or(0);
+            let damage = param_i32_with_redirects(ctrl, "damage", ch, redirects)?.unwrap_or(0);
             // The second damage component is an expression too (not a
             // literal-only CSV field). Evaluate its compiled form so values
             // such as `var(3)` and `ifelse(...)` behave like the first
@@ -675,8 +707,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                 Some([_, guard]) => vm::run(guard, ch)?.as_i32(),
                 _ => 0,
             };
-            let hittime = param_i32(ctrl, "hittime", ch)?.unwrap_or(12).max(0);
-            let fall = param_i32(ctrl, "fall", ch)?.unwrap_or(0) != 0;
+            let hittime = param_i32_with_redirects(ctrl, "hittime", ch, redirects)?.unwrap_or(12).max(0);
+            let fall = param_i32_with_redirects(ctrl, "fall", ch, redirects)?.unwrap_or(0) != 0;
             let pauses = match ctrl.params_csv.get("pausetime").map(Vec::as_slice) {
                 Some([attacker, defender]) => [
                     vm::run(attacker, ch)?.as_i32().max(0),
@@ -727,7 +759,7 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "posfreeze" => {
-            ch.pos_freeze = param_i32(ctrl, "value", ch)?.unwrap_or(1) != 0;
+            ch.pos_freeze = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(1) != 0;
             Ok(ExecResult::Executed)
         }
         "statetypeset" => {
@@ -749,95 +781,95 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "sprpriority" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.spr_priority = v;
             }
             Ok(ExecResult::Executed)
         }
         "redlifeadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.red_life = ch.red_life.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "redlifeset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.red_life = v;
             }
             Ok(ExecResult::Executed)
         }
         "guardpointsadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.guard_points = ch.guard_points.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "guardpointsset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.guard_points = v;
             }
             Ok(ExecResult::Executed)
         }
         "dizzypointsadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.dizzy_points = ch.dizzy_points.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "dizzypointsset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.dizzy_points = v;
             }
             Ok(ExecResult::Executed)
         }
         "hitadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.hit_count = ch.hit_count.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "scoreadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.score = ch.score.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "angleset" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.angle = v;
             }
             Ok(ExecResult::Executed)
         }
         "angleadd" => {
-            ch.angle += param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+            ch.angle += param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0.0);
             Ok(ExecResult::Executed)
         }
         "anglemul" => {
-            ch.angle *= param_f32(ctrl, "value", ch)?.unwrap_or(1.0);
+            ch.angle *= param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(1.0);
             Ok(ExecResult::Executed)
         }
         "attackdist" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.attack_dist = v;
             }
             Ok(ExecResult::Executed)
         }
         "attackmulset" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.attack_mult = v;
             }
             Ok(ExecResult::Executed)
         }
         "defencemulset" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.defence_mult = v;
             }
             Ok(ExecResult::Executed)
         }
         "groundleveloffset" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.ground_level_offset = v;
             }
             Ok(ExecResult::Executed)
         }
         "hitvelset" => {
-            let x = param_i32(ctrl, "x", ch)?.unwrap_or(1) != 0;
-            let y = param_i32(ctrl, "y", ch)?.unwrap_or(1) != 0;
+            let x = param_i32_with_redirects(ctrl, "x", ch, redirects)?.unwrap_or(1) != 0;
+            let y = param_i32_with_redirects(ctrl, "y", ch, redirects)?.unwrap_or(1) != 0;
             if x {
                 ch.vel[0] = ch.hit_vel[0];
             }
@@ -847,7 +879,7 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "hitfallset" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(-1);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(-1);
             if v >= 0 {
                 ch.fall = v != 0;
             }
@@ -862,29 +894,29 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "assertspecial" => Ok(ExecResult::Executed), // flags not modelled yet
         "playerpush" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.push_enabled = v != 0;
             }
             Ok(ExecResult::Executed)
         }
         "screenbound" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.screen_bound = v != 0;
             }
             Ok(ExecResult::Executed)
         }
         "offset" => {
-            if let Some(x) = param_f32(ctrl, "x", ch)? {
+            if let Some(x) = param_f32_with_redirects(ctrl, "x", ch, redirects)? {
                 ch.offset[0] = x;
             }
-            if let Some(y) = param_f32(ctrl, "y", ch)? {
+            if let Some(y) = param_f32_with_redirects(ctrl, "y", ch, redirects)? {
                 ch.offset[1] = y;
             }
             Ok(ExecResult::Executed)
         }
         "depth" => Ok(ExecResult::Executed), // z-depth is not modelled in the 2D loop yet
         "varrandom" => {
-            let v = param_i32(ctrl, "v", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
             // `paramValue(..., "range", VT_Int, 2, false)` in Go: one value is
             // the upper bound [0, n], two values are [min, max].
             let (min, max) = match ctrl.params_csv.get("range").map(Vec::as_slice) {
@@ -903,18 +935,18 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "roundtimeadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.pending_round_time_add = ch.pending_round_time_add.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "roundtimeset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.pending_round_time_set = Some(v);
             }
             Ok(ExecResult::Executed)
         }
         "trans" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.trans = v;
             }
             Ok(ExecResult::Executed)
@@ -996,18 +1028,18 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             } else if let Some(value2) = legacy_value2 {
                 (Some(1usize), Some(value2.as_str()))
             } else {
-                let index = param_i32(ctrl, "slot", ch)?
+                let index = param_i32_with_redirects(ctrl, "slot", ch, redirects)?
                     .map(|value| value.max(0) as usize)
                     .map(|value| if value >= 8 { 0 } else { value });
                 (index, ctrl.raw_params.get("attr").map(String::as_str))
             };
 
-            let time = param_i32(ctrl, "time", ch)?.unwrap_or(1);
-            let player_no = param_i32(ctrl, "playerno", ch)?
+            let time = param_i32_with_redirects(ctrl, "time", ch, redirects)?.unwrap_or(1);
+            let player_no = param_i32_with_redirects(ctrl, "playerno", ch, redirects)?
                 .filter(|value| *value > 0)
                 .and_then(|value| usize::try_from(value - 1).ok());
-            let player_id = param_i32(ctrl, "playerid", ch)?.filter(|value| *value >= 0);
-            let stack = param_i32(ctrl, "stack", ch)?.unwrap_or(0) != 0;
+            let player_id = param_i32_with_redirects(ctrl, "playerid", ch, redirects)?.filter(|value| *value >= 0);
+            let stack = param_i32_with_redirects(ctrl, "stack", ch, redirects)?.unwrap_or(0) != 0;
             let attr = attr_raw
                 .map(|value| value.trim().trim_matches('"').to_ascii_uppercase())
                 .filter(|value| !value.is_empty());
@@ -1046,7 +1078,7 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         "mapset" => {
             if let Some(key) = first_raw(ctrl, &["map", "name"]) {
                 let key = key.trim().trim_matches('"').to_string();
-                let value = param_i32(ctrl, "value", ch)?
+                let value = param_i32_with_redirects(ctrl, "value", ch, redirects)?
                     .or_else(|| raw_i32(ctrl, "value"))
                     .unwrap_or(0);
                 ch.ext.map.insert(key, value);
@@ -1055,14 +1087,14 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "zsslet" => {
             if let Some(name) = first_raw(ctrl, &["name"]) {
-                let value = param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+                let value = param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0.0);
                 ch.locals.insert(name.trim().to_ascii_lowercase(), value);
             }
             Ok(ExecResult::Executed)
         }
         "zsssysvarset" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.sysvars.insert(index, value);
             Ok(ExecResult::Executed)
         }
