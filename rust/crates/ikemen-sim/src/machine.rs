@@ -1489,6 +1489,12 @@ impl Sim {
         if self.chars[idx].team_side.is_none() {
             self.chars[idx].team_side = Some((idx % 2) as i32);
         }
+        if self.chars[idx].root_index.is_none() {
+            self.chars[idx].root_index = Some(idx);
+        }
+        if self.chars[idx].state_owner_index.is_none() {
+            self.chars[idx].state_owner_index = Some(idx);
+        }
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
         idx
@@ -1512,6 +1518,12 @@ impl Sim {
         }
         if self.chars[idx].team_side.is_none() {
             self.chars[idx].team_side = Some((idx % 2) as i32);
+        }
+        if self.chars[idx].root_index.is_none() {
+            self.chars[idx].root_index = Some(idx);
+        }
+        if self.chars[idx].state_owner_index.is_none() {
+            self.chars[idx].state_owner_index = Some(idx);
         }
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
