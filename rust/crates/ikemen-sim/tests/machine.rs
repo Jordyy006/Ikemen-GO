@@ -4,7 +4,7 @@ use ikemen_air::AnimationTable;
 use ikemen_sim::eval::eval;
 use ikemen_sim::machine::{CompiledController, ExecResult, Sim, StateTable};
 use ikemen_sim::vm;
-use ikemen_state::CharState;
+use ikemen_state::{CharState, Entity, EntityKind};
 use ikemen_vm::bytecode::compile;
 use ikemen_vm::{parse_expression, CnsFile};
 
@@ -964,6 +964,76 @@ trigger1 = stateowner, life > 0
     assert_eq!(sim.chars[helper_index].vars[0], 1);
     assert_eq!(sim.chars[helper_index].vars[1], 1);
     assert_eq!(sim.chars[helper_index].vars[2], 1);
+}
+
+#[test]
+fn helper_target_and_player_redirects_resolve_character_views() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, helper]
+type = VarSet
+v = 0
+value = 1
+trigger1 = helper(7), stateno = 5
+[State 1, target]
+type = VarSet
+v = 1
+value = 1
+trigger1 = target(77, 0), life > 0
+[State 1, player]
+type = VarSet
+v = 2
+value = 1
+trigger1 = player(2), life > 0
+[State 1, playerindex]
+type = VarSet
+v = 3
+value = 1
+trigger1 = playerindex(1), life > 0
+[State 1, playerid]
+type = VarSet
+v = 4
+value = 1
+trigger1 = playerid(42), life > 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut attacker = CharState {
+        life: 100,
+        player_id: Some(10),
+        ..CharState::default()
+    };
+    attacker.state.no = 1;
+    let attacker_index = sim.add_char(attacker);
+    let target = CharState {
+        life: 250,
+        player_id: Some(42),
+        ..CharState::default()
+    };
+    let target_index = sim.add_char(target);
+    sim.chars[attacker_index].targets.push(target_index);
+    sim.chars[attacker_index].target_hit_ids.insert(target_index, 77);
+    sim.entities.push(Entity {
+        kind: EntityKind::Helper,
+        owner: attacker_index,
+        id: 7,
+        anim_no: 0,
+        hit_anim: 0,
+        pos: [0.0, 0.0],
+        vel: [0.0, 0.0],
+        anim_time: 0,
+        life: 10,
+        damage: 0,
+        state_no: 5,
+        state_time: 0,
+    });
+
+    sim.tick().unwrap();
+
+    for index in 0..5 {
+        assert_eq!(sim.chars[attacker_index].vars[index], 1, "redirect {index}");
+    }
 }
 
 #[test]
