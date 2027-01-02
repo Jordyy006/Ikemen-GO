@@ -420,16 +420,21 @@ pub enum ExecResult {
 /// Trigger combination: all `triggerall` must pass, then any numbered group
 /// passes when every line with that number is true.
 pub fn triggers_pass(ctrl: &CompiledController, ch: &CharState) -> Result<bool, EvalError> {
-    Ok(check_triggers(ctrl, ch, None, &mut BTreeSet::new()))
+    Ok(check_triggers(
+        ctrl,
+        ch,
+        &vm::RedirectContext::default(),
+        &mut BTreeSet::new(),
+    ))
 }
 
 fn check_triggers(
     ctrl: &CompiledController,
     ch: &CharState,
-    enemy: Option<&CharState>,
+    redirects: &vm::RedirectContext<'_>,
     warnings: &mut BTreeSet<String>,
 ) -> bool {
-    let mut holds = |ops: &[Op]| match vm::run_with(ops, ch, enemy) {
+    let mut holds = |ops: &[Op]| match vm::run_with_redirects(ops, ch, redirects) {
         Ok(v) => v.truthy(),
         Err(e) => {
             warnings.insert(e.to_string());
@@ -1791,11 +1796,17 @@ impl Sim {
                 continue;
             }
             let enemy = if i == 0 {
-                self.chars.get(1)
-            } else {
-                self.chars.first()
-            };
-            if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+    self.chars.get(1)
+} else {
+    self.chars.first()
+};
+let redirects = vm::RedirectContext {
+    parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
+    root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
+    p2: enemy,
+    state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
+};
+if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                 continue;
             }
             self.chars[i].common_state_ps.get_mut(&common_no).unwrap()[index] =
@@ -1854,11 +1865,17 @@ impl Sim {
                     continue;
                 }
                 let enemy = if i == 0 {
-                    self.chars.get(1)
-                } else {
-                    self.chars.first()
-                };
-                if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+    self.chars.get(1)
+} else {
+    self.chars.first()
+};
+let redirects = vm::RedirectContext {
+    parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
+    root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
+    p2: enemy,
+    state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
+};
+if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
                 self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
@@ -1980,11 +1997,17 @@ impl Sim {
                     ch.anim_elem = elem;
                 }
                 let enemy = if i == 0 {
-                    self.chars.get(1)
-                } else {
-                    self.chars.first()
-                };
-                if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+    self.chars.get(1)
+} else {
+    self.chars.first()
+};
+let redirects = vm::RedirectContext {
+    parent: self.chars[i].parent_index.and_then(|index| self.chars.get(index)),
+    root: self.chars[i].root_index.and_then(|index| self.chars.get(index)),
+    p2: enemy,
+    state_owner: self.chars[i].state_owner_index.and_then(|index| self.chars.get(index)),
+};
+if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
                 self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
@@ -2310,7 +2333,13 @@ impl Sim {
                     if ctrl.name.starts_with("target") {
                         continue;
                     }
-                    if check_triggers(ctrl, &ch, None, &mut self.warnings) {
+                    let redirects = vm::RedirectContext {
+                        parent: Some(&self.chars[owner]),
+                        root: Some(&self.chars[owner]),
+                        p2: if owner == 0 { self.chars.get(1) } else { self.chars.first() },
+                        state_owner: Some(&self.chars[owner]),
+                    };
+                    if check_triggers(ctrl, &ch, &redirects, &mut self.warnings) {
                         let _ = apply(ctrl, &mut ch);
                         if ch.pending_state.is_some() {
                             break;
