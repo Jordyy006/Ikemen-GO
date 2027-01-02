@@ -109,14 +109,6 @@ pub struct HitBySlot {
     pub player_no: Option<usize>,
     /// Engine player ID constraint (distinct from player number).
     pub player_id: Option<i32>,
-    /// Team side used by Enemy/Partner redirections (0-based).
-    pub team_side: Option<i32>,
-    /// Character index of the helper's immediate parent, when applicable.
-    pub parent_index: Option<usize>,
-    /// Character index of the root character for helper contexts.
-    pub root_index: Option<usize>,
-    /// Character index owning the currently executing state.
-    pub state_owner_index: Option<usize>,
     /// Stacked slots use OR between themselves; non-stacked slots use AND.
     pub stack: bool,
 }
@@ -194,6 +186,14 @@ pub struct CharState {
     /// Engine player ID. Root players are assigned their simulation index
     /// when added unless a caller supplies an explicit ID.
     pub player_id: Option<i32>,
+    /// Team side used by Enemy/Partner redirections (0-based).
+    pub team_side: Option<i32>,
+    /// Character index of the helper's immediate parent, when applicable.
+    pub parent_index: Option<usize>,
+    /// Character index of the root character for helper contexts.
+    pub root_index: Option<usize>,
+    /// Character index owning the currently executing state.
+    pub state_owner_index: Option<usize>,
     /// `AnimTime`: elapsed minus total duration (0 when the action ends).
     pub anim_remaining: i32,
     pub life: i32,
