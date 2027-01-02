@@ -2930,7 +2930,7 @@ fn run_target_controller(
     };
     match ctrl.name.as_str() {
         "targetadd" => {
-            let pid = param_i32(ctrl, "playerid", &chars[i])?.unwrap_or(0);
+            let pid = param_i32_with_redirects(ctrl, "playerid", &chars[i], redirects)?.unwrap_or(0);
             if pid > 0 {
                 let idx = (pid - 1) as usize;
                 if idx < chars.len() && idx != i && !chars[i].targets.contains(&idx) {
@@ -2941,7 +2941,7 @@ fn run_target_controller(
             }
         }
         "targetdrop" => {
-            let exclude = param_i32(ctrl, "excludeid", &chars[i])?;
+            let exclude = param_i32_with_redirects(ctrl, "excludeid", &chars[i], redirects)?;
             let removed = {
                 let list = &mut chars[i].targets;
                 if let Some(ex) = exclude {
@@ -2967,37 +2967,37 @@ fn run_target_controller(
                 .collect();
             match ctrl.name.as_str() {
                 "targetlifeadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].life = chars[t].life.wrapping_add(v);
                     }
                 }
                 "targetpoweradd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].power = chars[t].power.wrapping_add(v);
                     }
                 }
                 "targetdizzypointsadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].dizzy_points = chars[t].dizzy_points.wrapping_add(v);
                     }
                 }
                 "targetguardpointsadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].guard_points = chars[t].guard_points.wrapping_add(v);
                     }
                 }
                 "targetredlifeadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].red_life = chars[t].red_life.wrapping_add(v);
                     }
                 }
                 "targetscoreadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].score = chars[t].score.wrapping_add(v);
                     }
@@ -3020,7 +3020,7 @@ fn run_target_controller(
                     }
                 }
                 "targetstate" => {
-                    if let Some(v) = param_i32(ctrl, "value", &chars[i])? {
+                    if let Some(v) = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)? {
                         for t in targets {
                             let ch = &mut chars[t];
                             ch.state.prev_no = ch.state.no;
@@ -3031,7 +3031,7 @@ fn run_target_controller(
                     }
                 }
                 "targetfacing" => {
-                    if let Some(v) = param_i32(ctrl, "value", &chars[i])? {
+                    if let Some(v) = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)? {
                         for t in targets {
                             chars[t].facing = v as f32;
                         }
