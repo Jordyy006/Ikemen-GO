@@ -97,11 +97,11 @@ pub fn run_with_redirects(
                         pc += 1;
                         continue;
                     }
-                    let owner = redirects.current_index.ok_or_else(|| {
-                        EvalError::UnknownFunction(
-                            "helper redirect without current character".to_string(),
-                        )
-                    })?;
+                    let Some(owner) = redirects.current_index else {
+                        stack.push(Value::Int(0));
+                        pc += 1;
+                        continue;
+                    };
                     let wanted_id = if *kind == RedirectKind::Helper {
                         arg(0, -1)
                     } else {
@@ -112,10 +112,12 @@ pub fn run_with_redirects(
                     } else {
                         usize::try_from(arg(0, 0) - 1).ok()
                     }
-                    .ok_or_else(|| {
-                        EvalError::UnknownFunction("negative helper redirect index".to_string())
-                    })?;
-                    let entity = redirects
+                    let Some(wanted_index) = wanted_index else {
+                        stack.push(Value::Int(0));
+                        pc += 1;
+                        continue;
+                    };
+                    let Some(entity) = redirects
                         .entities
                         .iter()
                         .filter(|entity| {
@@ -125,9 +127,11 @@ pub fn run_with_redirects(
                                 && entity.life != 0
                         })
                         .nth(wanted_index)
-                        .ok_or_else(|| {
-                            EvalError::UnknownFunction(format!("unresolved {kind:?} redirect"))
-                        })?;
+                    else {
+                        stack.push(Value::Int(0));
+                        pc += 1;
+                        continue;
+                    };
                     let mut helper = CharState::default();
                     helper.pos = entity.pos;
                     helper.vel = entity.vel;
@@ -232,10 +236,12 @@ pub fn run_with_redirects(
                         target_index.and_then(|index| redirects.chars.get(index))
                     }
                     RedirectKind::Helper | RedirectKind::HelperIndex => unreachable!(),
-                }
-                .ok_or_else(|| {
-                    EvalError::UnknownFunction(format!("unresolved {kind:?} redirect"))
-                })?;
+                };
+                let Some(target) = target else {
+                    stack.push(Value::Int(0));
+                    pc += 1;
+                    continue;
+                };
                 let nested = RedirectContext {
                     parent: target
                         .parent_index
