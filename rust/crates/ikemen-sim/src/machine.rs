@@ -1918,27 +1918,27 @@ impl Sim {
                     continue;
                 }
                 let redirect_chars = self.chars.clone();
-            let redirect_entities = self.entities.clone();
-            let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
-            let redirects = vm::RedirectContext {
-                parent: self.chars[i]
-                    .parent_index
-                    .and_then(|index| redirect_chars.get(index)),
-                root: self.chars[i]
-                    .root_index
-                    .and_then(|index| redirect_chars.get(index)),
-                p2: p2_id.and_then(|id| {
-                    redirect_chars
-                        .iter()
-                        .find(|candidate| candidate.player_id == Some(id))
-                }),
-                state_owner: self.chars[i]
-                    .state_owner_index
-                    .and_then(|index| redirect_chars.get(index)),
-                chars: &redirect_chars,
-                entities: &redirect_entities,
-                current_index: Some(i),
-            };
+                let redirect_entities = self.entities.clone();
+                let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
+                let redirects = vm::RedirectContext {
+                    parent: self.chars[i]
+                        .parent_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    root: self.chars[i]
+                        .root_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    p2: p2_id.and_then(|id| {
+                        redirect_chars
+                            .iter()
+                            .find(|candidate| candidate.player_id == Some(id))
+                    }),
+                    state_owner: self.chars[i]
+                        .state_owner_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    chars: &redirect_chars,
+                    entities: &redirect_entities,
+                    current_index: Some(i),
+                };
                 if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
@@ -2061,27 +2061,27 @@ impl Sim {
                     ch.anim_elem = elem;
                 }
                 let redirect_chars = self.chars.clone();
-            let redirect_entities = self.entities.clone();
-            let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
-            let redirects = vm::RedirectContext {
-                parent: self.chars[i]
-                    .parent_index
-                    .and_then(|index| redirect_chars.get(index)),
-                root: self.chars[i]
-                    .root_index
-                    .and_then(|index| redirect_chars.get(index)),
-                p2: p2_id.and_then(|id| {
-                    redirect_chars
-                        .iter()
-                        .find(|candidate| candidate.player_id == Some(id))
-                }),
-                state_owner: self.chars[i]
-                    .state_owner_index
-                    .and_then(|index| redirect_chars.get(index)),
-                chars: &redirect_chars,
-                entities: &redirect_entities,
-                current_index: Some(i),
-            };
+                let redirect_entities = self.entities.clone();
+                let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
+                let redirects = vm::RedirectContext {
+                    parent: self.chars[i]
+                        .parent_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    root: self.chars[i]
+                        .root_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    p2: p2_id.and_then(|id| {
+                        redirect_chars
+                            .iter()
+                            .find(|candidate| candidate.player_id == Some(id))
+                    }),
+                    state_owner: self.chars[i]
+                        .state_owner_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    chars: &redirect_chars,
+                    entities: &redirect_entities,
+                    current_index: Some(i),
+                };
                 if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
@@ -2423,7 +2423,9 @@ impl Sim {
                             *index != owner
                                 && candidate.life > 0
                                 && candidate.team_side.is_some_and(|side| {
-                                    owner_char.team_side.is_some_and(|owner_side| side != owner_side)
+                                    owner_char
+                                        .team_side
+                                        .is_some_and(|owner_side| side != owner_side)
                                 })
                         })
                         .min_by(|(_, left), (_, right)| {
