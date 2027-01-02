@@ -923,7 +923,7 @@ trigger1 = p2, stateno = 300
 
 #[test]
 fn parent_root_and_stateowner_redirect_triggers_read_the_owner() {
-    let cns = "\\
+    let cns = "\
 [Statedef 1]
 physics = N
 [State 1, parent]
