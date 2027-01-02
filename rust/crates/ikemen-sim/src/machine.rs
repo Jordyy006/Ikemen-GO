@@ -633,8 +633,11 @@ fn apply_with_redirects(
             Ok(ExecResult::Executed)
         }
         "varrangeset" => {
-            let first = param_i32_with_redirects(ctrl, "first", ch, redirects)?.unwrap_or(0).max(0) as usize;
-            let last = param_i32_with_redirects(ctrl, "last", ch, redirects)?.map(|v| v.max(0) as usize);
+            let first = param_i32_with_redirects(ctrl, "first", ch, redirects)?
+                .unwrap_or(0)
+                .max(0) as usize;
+            let last =
+                param_i32_with_redirects(ctrl, "last", ch, redirects)?.map(|v| v.max(0) as usize);
             if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 let end = last.map_or(ch.vars.len(), |l| (l + 1).min(ch.vars.len()));
                 if let Some(range) = ch.vars.get_mut(first..end) {
@@ -680,7 +683,9 @@ fn apply_with_redirects(
                 Some([_, guard]) => vm::run(guard, ch)?.as_i32(),
                 _ => 0,
             };
-            let hittime = param_i32_with_redirects(ctrl, "hittime", ch, redirects)?.unwrap_or(12).max(0);
+            let hittime = param_i32_with_redirects(ctrl, "hittime", ch, redirects)?
+                .unwrap_or(12)
+                .max(0);
             let fall = param_i32_with_redirects(ctrl, "fall", ch, redirects)?.unwrap_or(0) != 0;
             let pauses = match ctrl.params_csv.get("pausetime").map(Vec::as_slice) {
                 Some([attacker, defender]) => [
@@ -732,7 +737,8 @@ fn apply_with_redirects(
             Ok(ExecResult::Executed)
         }
         "posfreeze" => {
-            ch.pos_freeze = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(1) != 0;
+            ch.pos_freeze =
+                param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(1) != 0;
             Ok(ExecResult::Executed)
         }
         "statetypeset" => {
@@ -1011,7 +1017,8 @@ fn apply_with_redirects(
             let player_no = param_i32_with_redirects(ctrl, "playerno", ch, redirects)?
                 .filter(|value| *value > 0)
                 .and_then(|value| usize::try_from(value - 1).ok());
-            let player_id = param_i32_with_redirects(ctrl, "playerid", ch, redirects)?.filter(|value| *value >= 0);
+            let player_id = param_i32_with_redirects(ctrl, "playerid", ch, redirects)?
+                .filter(|value| *value >= 0);
             let stack = param_i32_with_redirects(ctrl, "stack", ch, redirects)?.unwrap_or(0) != 0;
             let attr = attr_raw
                 .map(|value| value.trim().trim_matches('"').to_ascii_uppercase())
@@ -2907,7 +2914,8 @@ fn run_target_controller(
     };
     match ctrl.name.as_str() {
         "targetadd" => {
-            let pid = param_i32_with_redirects(ctrl, "playerid", &chars[i], redirects)?.unwrap_or(0);
+            let pid =
+                param_i32_with_redirects(ctrl, "playerid", &chars[i], redirects)?.unwrap_or(0);
             if pid > 0 {
                 let idx = (pid - 1) as usize;
                 if idx < chars.len() && idx != i && !chars[i].targets.contains(&idx) {
@@ -2922,7 +2930,11 @@ fn run_target_controller(
             let removed = {
                 let list = &mut chars[i].targets;
                 if let Some(ex) = exclude {
-                    let removed: Vec<usize> = list.iter().copied().filter(|&t| t as i32 + 1 != ex).collect();
+                    let removed: Vec<usize> = list
+                        .iter()
+                        .copied()
+                        .filter(|&t| t as i32 + 1 != ex)
+                        .collect();
                     list.retain(|&t| t as i32 + 1 == ex);
                     removed
                 } else {
@@ -2944,7 +2956,8 @@ fn run_target_controller(
                 .collect();
             match ctrl.name.as_str() {
                 "targetlifeadd" => {
-                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].life = chars[t].life.wrapping_add(v);
                     }
@@ -2980,8 +2993,10 @@ fn run_target_controller(
                     }
                 }
                 "targetveladd" => {
-                    let x = param_f32_with_redirects(ctrl, "x", &chars[i], redirects)?.unwrap_or(0.0);
-                    let y = param_f32_with_redirects(ctrl, "y", &chars[i], redirects)?.unwrap_or(0.0);
+                    let x =
+                        param_f32_with_redirects(ctrl, "x", &chars[i], redirects)?.unwrap_or(0.0);
+                    let y =
+                        param_f32_with_redirects(ctrl, "y", &chars[i], redirects)?.unwrap_or(0.0);
                     for t in targets {
                         chars[t].vel[0] += x;
                         chars[t].vel[1] += y;
@@ -2997,7 +3012,8 @@ fn run_target_controller(
                     }
                 }
                 "targetstate" => {
-                    if let Some(v) = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)? {
+                    if let Some(v) = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?
+                    {
                         for t in targets {
                             let ch = &mut chars[t];
                             ch.state.prev_no = ch.state.no;
