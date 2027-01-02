@@ -13,4 +13,4 @@ pub use cns::{
     normalize_expr, parse_constants, parse_trigger_number, CnsError, CnsFile, Controller, MoveType,
     Physics, StateDef, StateEntry, StateType, Trigger,
 };
-pub use expr::{parse_expression, BinOp, Expr, ExprError, UnaryOp};
+pub use expr::{parse_expression, BinOp, Expr, ExprError, RedirectKind, UnaryOp};
