@@ -235,7 +235,7 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         "velset" | "veladd" | "velmul" => &["x", "y"],
         "posset" | "posadd" => &["x", "y"],
         "lifeadd" | "poweradd" | "ctrlset" => &["value"],
-        "hitdef" => &["damage", "hittime"],
+        "hitdef" => &["damage", "hittime", "pausetime", "air.velocity", "ground.velocity"],
         "hitby" | "nothitby" => &["time", "playerno", "playerid", "slot", "stack"],
         "changeanim" | "changeanim2" | "lifeset" | "powerset" => &["value"],
         "varrangeset" => &["value", "fvalue", "first", "last"],
@@ -367,7 +367,7 @@ impl StateTable {
 /// declared by `paramValue(..., VT_Int, N, ...)` in `compiler_functions.go`.
 fn csv_arity(controller: &str, param: &str) -> usize {
     match (controller, param) {
-        ("varrandom", "range") | ("hitdef", "damage") | ("hitdef", "pausetime") => 2,
+        ("varrandom", "range") | ("hitdef", "damage") | ("hitdef", "pausetime") | ("hitdef", "air.velocity") | ("hitdef", "ground.velocity") => 2,
         _ => 1,
     }
 }
@@ -660,17 +660,17 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                 _ => 0,
             };
             let hittime = param_i32(ctrl, "hittime", ch)?.unwrap_or(12).max(0);
-            let mut pauses = [3i32, 3i32];
-            if let Some(raw) = ctrl.raw_params.get("pausetime") {
-                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<i32>().ok());
-                if let Some(a) = it.next() {
-                    pauses[0] = a.max(0);
-                    pauses[1] = pauses[0];
+            let pauses = match ctrl.params_csv.get("pausetime").map(Vec::as_slice) {
+                Some([attacker, defender]) => [
+                    vm::run(attacker, ch)?.as_i32().max(0),
+                    vm::run(defender, ch)?.as_i32().max(0),
+                ],
+                Some([attacker]) => {
+                    let value = vm::run(attacker, ch)?.as_i32().max(0);
+                    [value, value]
                 }
-                if let Some(b) = it.next() {
-                    pauses[1] = b.max(0);
-                }
-            }
+                _ => [3, 3],
+            };
             let flag = |name: &str, default: &str| -> String {
                 ctrl.raw_params
                     .get(name)
@@ -678,10 +678,14 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| default.to_string())
             };
-            let parse_vel = |name: &str| -> Option<[f32; 2]> {
-                let raw = ctrl.raw_params.get(name)?;
-                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
-                Some([it.next()?, it.next()?])
+            let parse_vel = |name: &str| -> Result<Option<[f32; 2]>, EvalError> {
+                match ctrl.params_csv.get(name).map(Vec::as_slice) {
+                    Some([x, y]) => Ok(Some([
+                        vm::run(x, ch)?.as_f32(),
+                        vm::run(y, ch)?.as_f32(),
+                    ])),
+                    _ => Ok(None),
+                }
             };
             ch.hitdef = Some(HitDefRun {
                 damage,
@@ -692,8 +696,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                 pause_defender: pauses[1],
                 hitflag: flag("hitflag", "MAF"),
                 guardflag: flag("guardflag", "MA"),
-                air_velocity: parse_vel("air.velocity").unwrap_or([2.0, -4.0]),
-                ground_velocity: parse_vel("ground.velocity").unwrap_or([2.0, -4.0]),
+                air_velocity: parse_vel("air.velocity")?.unwrap_or([2.0, -4.0]),
+                ground_velocity: parse_vel("ground.velocity")?.unwrap_or([2.0, -4.0]),
                 attr: ctrl
                     .raw_params
                     .get("attr")
