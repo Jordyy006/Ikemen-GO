@@ -477,6 +477,15 @@ impl GameState {
                 }
                 None => bytes.push(0),
             }
+            for index in [c.parent_index, c.root_index, c.state_owner_index] {
+                match index {
+                    Some(index) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&(index as u32).to_le_bytes());
+                    }
+                    None => bytes.push(0),
+                }
+            }
             bytes.extend_from_slice(&c.life.to_le_bytes());
             bytes.extend_from_slice(&c.power.to_le_bytes());
             bytes.extend_from_slice(&c.anim_no.to_le_bytes());
@@ -568,6 +577,8 @@ impl GameState {
                 c.dizzy_points,
                 c.hit_count,
                 c.score,
+                c.move_contact_time,
+                c.move_contact_type,
             ] {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
