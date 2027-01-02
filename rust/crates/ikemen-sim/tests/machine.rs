@@ -996,6 +996,16 @@ type = VarSet
 v = 4
 value = 1
 trigger1 = playerid(42), life > 0
+[State 1, helperindex self]
+type = VarSet
+v = 5
+value = 1
+trigger1 = helperindex(0), stateno = 1
+[State 1, helperindex child]
+type = VarSet
+v = 6
+value = 1
+trigger1 = helperindex(1), stateno = 5
 ";
     let table = compiled(cns);
     let mut sim = Sim::new(table);
@@ -1033,9 +1043,68 @@ trigger1 = playerid(42), life > 0
 
     sim.tick().unwrap();
 
-    for index in 0..5 {
+    for index in 0..7 {
         assert_eq!(sim.chars[attacker_index].vars[index], 1, "redirect {index}");
     }
+}
+
+#[test]
+fn partner_enemy_and_enemynear_redirects_use_team_side_and_distance() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, partner]
+type = VarSet
+v = 0
+value = 1
+trigger1 = partner(0), stateno = 302
+[State 1, enemy]
+type = VarSet
+v = 1
+value = 1
+trigger1 = enemy(0), stateno = 301
+[State 1, enemynear]
+type = VarSet
+v = 2
+value = 1
+trigger1 = enemynear(0), stateno = 303
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut current = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    current.state.no = 1;
+    current.pos = [0.0, 0.0];
+    let current_index = sim.add_char(current);
+    let mut enemy_far = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    enemy_far.state.no = 301;
+    enemy_far.pos = [100.0, 0.0];
+    let _enemy_far_index = sim.add_char(enemy_far);
+    let mut partner = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    partner.state.no = 302;
+    partner.pos = [40.0, 0.0];
+    let _partner_index = sim.add_char(partner);
+    let mut enemy_near = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    enemy_near.state.no = 303;
+    enemy_near.pos = [20.0, 0.0];
+    let _enemy_near_index = sim.add_char(enemy_near);
+
+    sim.tick().unwrap();
+
+    assert_eq!(sim.chars[current_index].vars[0], 1);
+    assert_eq!(sim.chars[current_index].vars[1], 1);
+    assert_eq!(sim.chars[current_index].vars[2], 1);
 }
 
 #[test]
