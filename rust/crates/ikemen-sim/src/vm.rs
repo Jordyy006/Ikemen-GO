@@ -118,6 +118,7 @@ pub fn run_with_redirects(
                     helper.anim_time = entity.anim_time;
                     helper.state.no = entity.state_no;
                     helper.state.time = entity.state_time;
+                    helper.team_side = redirects.chars.get(owner).and_then(|parent| parent.team_side);
                     helper.parent_index = Some(owner);
                     helper.root_index = redirects.chars.get(owner).and_then(|parent| parent.root_index).or(Some(owner));
                     helper.state_owner_index = Some(owner);
