@@ -696,6 +696,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                     _ => Ok(None),
                 }
             };
+            ch.move_contact_time = 0;
+            ch.move_contact_type = 0;
             ch.hitdef = Some(HitDefRun {
                 damage,
                 guard_damage,
@@ -846,6 +848,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         "hitfallvel" => Ok(ExecResult::Executed), // reduced: no fall velocity table yet
         "movehitreset" => {
             ch.hitdef = None;
+            ch.move_contact_time = 0;
+            ch.move_contact_type = 0;
             Ok(ExecResult::Executed)
         }
         "assertspecial" => Ok(ExecResult::Executed), // flags not modelled yet
@@ -1916,6 +1920,12 @@ impl Sim {
     }
 
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
+        // Advance contact age once per active tick; hitpause freezes this counter.
+        if self.chars[i].move_contact_time < 0 {
+            self.chars[i].move_contact_time = 1;
+        } else if self.chars[i].move_contact_time > 0 {
+            self.chars[i].move_contact_time = self.chars[i].move_contact_time.saturating_add(1);
+        }
         // Go's actionRun executes the global/player minus states in order.
         // State -4 is global, -3/-2 are player-wide, and -1 is command input.
         let mut common_changed = false;
@@ -2463,6 +2473,8 @@ impl Sim {
                     def.hitpause = 2;
                     def.life = def.life.saturating_sub(hd.guard_damage);
                     def.vel[0] = facing * def.facing; // small block pushback
+                    self.chars[a].move_contact_time = -1;
+                    self.chars[a].move_contact_type = 1;
                     continue;
                 }
                 // Corner push: if the defender is already at the wall, the
@@ -2478,6 +2490,8 @@ impl Sim {
                     self.chars[a].pos[0] -= facing * excess;
                 }
                 self.chars[a].hitpause = hd.pause_attacker;
+                self.chars[a].move_contact_time = -1;
+                self.chars[a].move_contact_type = 0;
                 let (hit_state, hit_vel) = match def_type {
                     StateType::A => (5020, hd.air_velocity),
                     StateType::C => (5001, hd.ground_velocity),
