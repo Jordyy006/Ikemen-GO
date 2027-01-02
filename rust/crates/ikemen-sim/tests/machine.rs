@@ -1134,6 +1134,43 @@ trigger1 = enemynear(0), stateno = 303
 }
 
 #[test]
+fn root_and_stateowner_redirect_to_standalone_player() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, root]
+type = VarSet
+v = 0
+value = 1
+trigger1 = root, life > 0
+[State 1, stateowner]
+type = VarSet
+v = 1
+value = 1
+trigger1 = stateowner, life > 0
+[State 1, missing parent]
+type = VarSet
+v = 2
+value = 1
+trigger1 = parent, life > 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut player = CharState {
+        life: 250,
+        ..CharState::default()
+    };
+    player.state.no = 1;
+    let index = sim.add_char(player);
+
+    sim.tick().unwrap();
+
+    assert_eq!(sim.chars[index].vars[0], 1);
+    assert_eq!(sim.chars[index].vars[1], 1);
+    assert_eq!(sim.chars[index].vars[2], 0);
+}
+
+#[test]
 fn command_and_animelem_triggers() {
     let cns = "\
 [Statedef 1]
