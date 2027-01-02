@@ -900,12 +900,12 @@ physics = N
 type = VarSet
 v = 0
 value = 1
-trigger1 = p2life < 100
+trigger1 = p2, life < 100
 [State 1, st]
 type = VarSet
 v = 1
 value = 1
-trigger1 = p2stateno = 300
+trigger1 = p2, stateno = 300
 ";
     let table = compiled(cns);
     let mut sim = Sim::new(table);
