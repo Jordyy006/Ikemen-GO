@@ -2673,7 +2673,7 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                         current_index: Some(owner),
                     };
                     if check_triggers(ctrl, &ch, &redirects, &mut self.warnings) {
-                        let _ = apply(ctrl, &mut ch);
+                        let _ = apply_with_redirects(ctrl, &mut ch, &redirects);
                         if ch.pending_state.is_some() {
                             break;
                         }
