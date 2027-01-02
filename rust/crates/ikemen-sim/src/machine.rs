@@ -238,6 +238,7 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         "hitdef" => &[
             "damage",
             "hittime",
+            "fall",
             "pausetime",
             "air.velocity",
             "ground.velocity",
@@ -670,6 +671,7 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                 _ => 0,
             };
             let hittime = param_i32(ctrl, "hittime", ch)?.unwrap_or(12).max(0);
+            let fall = param_i32(ctrl, "fall", ch)?.unwrap_or(0) != 0;
             let pauses = match ctrl.params_csv.get("pausetime").map(Vec::as_slice) {
                 Some([attacker, defender]) => [
                     vm::run(attacker, ch)?.as_i32().max(0),
@@ -699,6 +701,7 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                 guard_damage,
                 already_hit: false,
                 hittime,
+                fall,
                 pause_attacker: pauses[0],
                 pause_defender: pauses[1],
                 hitflag: flag("hitflag", "MAF"),
@@ -2141,7 +2144,7 @@ impl Sim {
                     // Standard common-state landing reaction. State 5100
                     // owns the character-specific ground-impact/lie-down
                     // behavior; do not silently reset to the idle state.
-                    ch.state.no = 5100;
+                    ch.state.no = if ch.fall { 5100 } else { 5040 };
                     ch.state.time = 0;
                     ch.state.ps.clear();
                     landed.push(index);
@@ -2165,7 +2168,7 @@ impl Sim {
                 ch.vel[1] = 0.0;
                 if ch.state.move_type == MoveType::H {
                     ch.state.prev_no = ch.state.no;
-                    ch.state.no = 5100;
+                    ch.state.no = if ch.fall { 5100 } else { 5040 };
                     ch.state.time = 0;
                     ch.state.ps.clear();
                     landed.push(index);
@@ -2487,6 +2490,7 @@ impl Sim {
                     def.state.ps.clear();
                     def.hitdef = None;
                     def.last_hit_attr = hd.attr.clone();
+                    def.fall = hd.fall;
                 }
                 // Apply the actual get-hit StateDef (move type, physics,
                 // animation and ctrl) instead of only changing the state number.
