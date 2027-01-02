@@ -156,18 +156,46 @@ pub fn run_with_redirects(
                     }
                     _ => None,
                 };
+                let select_team_member = |same_side: bool, nearest: bool, wanted: i32| {
+                    let mut candidates: Vec<(usize, &CharState)> = redirects
+                        .chars
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, candidate)| {
+                            Some(*index) != redirects.current_index
+                                && candidate.life > 0
+                                && match (ch.team_side, candidate.team_side) {
+                                    (Some(current), Some(other)) => {
+                                        (current == other) == same_side
+                                    }
+                                    _ => false,
+                                }
+                        })
+                        .collect();
+                    if nearest {
+                        candidates.sort_by(|(_, left), (_, right)| {
+                            let distance = |candidate: &CharState| {
+                                (candidate.pos[0] - ch.pos[0]).powi(2)
+                                    + (candidate.pos[1] - ch.pos[1]).powi(2)
+                            };
+                            distance(left).total_cmp(&distance(right))
+                        });
+                    }
+                    usize::try_from(wanted)
+                        .ok()
+                        .and_then(|index| candidates.get(index).map(|(_, candidate)| *candidate))
+                };
                 let target = match kind {
                     RedirectKind::Parent => redirects.parent,
                     RedirectKind::Root => redirects.root,
                     RedirectKind::P2 => redirects.p2,
-                    RedirectKind::Enemy | RedirectKind::EnemyNear => {
-                        (arg(0, 0) == 0).then_some(redirects.p2).flatten()
-                    },
+                    RedirectKind::Enemy => select_team_member(false, false, arg(0, 0)),
+                    RedirectKind::EnemyNear => select_team_member(false, true, arg(0, 0)),
+                    RedirectKind::Partner => select_team_member(true, false, arg(0, 0)),
                     RedirectKind::StateOwner => redirects.state_owner,
                     RedirectKind::Player | RedirectKind::PlayerIndex | RedirectKind::PlayerId | RedirectKind::Target => {
                         target_index.and_then(|index| redirects.chars.get(index))
                     }
-                    RedirectKind::Partner => None,
                     RedirectKind::Helper | RedirectKind::HelperIndex => unreachable!(),
                 }
                 .ok_or_else(|| {
