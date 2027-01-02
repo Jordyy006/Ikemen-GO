@@ -166,9 +166,7 @@ pub fn run_with_redirects(
                             Some(*index) != redirects.current_index
                                 && candidate.life > 0
                                 && match (ch.team_side, candidate.team_side) {
-                                    (Some(current), Some(other)) => {
-                                        (current == other) == same_side
-                                    }
+                                    (Some(current), Some(other)) => (current == other) == same_side,
                                     _ => false,
                                 }
                         })
