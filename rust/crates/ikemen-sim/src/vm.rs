@@ -59,7 +59,7 @@ pub fn run_with_redirects(
                 pc += 1;
             }
             Op::LoadIdent(name) => {
-                stack.push(eval_ident_with(name, ch, enemy)?);
+                stack.push(eval_ident_with(name, ch, redirects.p2)?);
                 pc += 1;
             }
             Op::LoadConst(name) => {
@@ -120,13 +120,18 @@ pub fn run_with_redirects(
                     helper.state.time = entity.state_time;
                     helper.team_side = redirects.chars.get(owner).and_then(|parent| parent.team_side);
                     helper.parent_index = Some(owner);
-                    helper.root_index = redirects.chars.get(owner).and_then(|parent| parent.root_index).or(Some(owner));
-                    helper.state_owner_index = Some(owner);
+                    let root_index = redirects
+                        .chars
+                        .get(owner)
+                        .and_then(|parent| parent.root_index)
+                        .unwrap_or(owner);
+                    helper.root_index = Some(root_index);
+                    helper.state_owner_index = Some(root_index);
                     let nested = RedirectContext {
                         parent: redirects.chars.get(owner),
-                        root: helper.root_index.and_then(|index| redirects.chars.get(index)),
+                        root: redirects.chars.get(root_index),
                         p2: redirects.p2,
-                        state_owner: redirects.chars.get(owner),
+                        state_owner: redirects.chars.get(root_index),
                         chars: redirects.chars,
                         entities: redirects.entities,
                         current_index: Some(owner),
