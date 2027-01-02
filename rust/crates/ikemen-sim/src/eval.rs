@@ -72,7 +72,7 @@ pub fn eval(expr: &Expr, ch: &CharState) -> Result<Value, EvalError> {
             Ok(eval_unary_value(*op, v))
         }
         Expr::Binary { op, left, right } => eval_binary(*op, left, right, ch),
-        Expr::Redirect { kind, expr, .. } => Err(EvalError::UnknownFunction(format!(
+        Expr::Redirect { kind, .. } => Err(EvalError::UnknownFunction(format!(
             "{kind:?} redirect requires simulation context"
         ))),
         Expr::Call { name, args } => {
@@ -368,10 +368,10 @@ pub(crate) fn apply_call(name: &str, args: &[Value], ch: &CharState) -> Result<V
             let hit = ch.commands.iter().any(|c| c.eq_ignore_ascii_case(wanted));
             Ok(Value::Int(i32::from(hit)))
         }
-        "hitcount" => Value::Int(ch.hit_count),
-        "uniqhitcount" => Value::Int(ch.uniq_hit_count),
-        "numtarget" => Value::Int(ch.targets.len() as i32),
-        "guardcount" => Value::Int(ch.guard_count),
+        "hitcount" => Ok(Value::Int(ch.hit_count)),
+        "uniqhitcount" => Ok(Value::Int(ch.uniq_hit_count)),
+        "numtarget" => Ok(Value::Int(ch.targets.len() as i32)),
+        "guardcount" => Ok(Value::Int(ch.guard_count)),
         "movecontact" => Value::Int(if ch.move_contact_type == 2 {
             0
         } else {
