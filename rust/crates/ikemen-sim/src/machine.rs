@@ -2157,6 +2157,13 @@ impl Sim {
             if ch.state.physics == StateType::A && ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
                 ch.pos[1] = 0.0;
                 ch.vel[1] = 0.0;
+                if ch.state.move_type == MoveType::H {
+                    ch.state.prev_no = ch.state.no;
+                    ch.state.no = 5100;
+                    ch.state.time = 0;
+                    ch.state.ps.clear();
+                    landed.push(index);
+                }
             }
             // Friction from `Char.posUpdate`: standing 0.85 (zero below 1),
             // crouching 0.82.
