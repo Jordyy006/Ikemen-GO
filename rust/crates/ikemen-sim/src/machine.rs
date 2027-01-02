@@ -716,7 +716,10 @@ fn apply_with_redirects(
             };
             let parse_vel = |name: &str| -> Result<Option<[f32; 2]>, EvalError> {
                 match ctrl.params_csv.get(name).map(Vec::as_slice) {
-                    Some([x, y]) => Ok(Some([vm::run_with_redirects(x, ch, redirects)?.as_f32(), vm::run_with_redirects(y, ch, redirects)?.as_f32()])),
+                    Some([x, y]) => Ok(Some([
+                        vm::run_with_redirects(x, ch, redirects)?.as_f32(),
+                        vm::run_with_redirects(y, ch, redirects)?.as_f32(),
+                    ])),
                     _ => Ok(None),
                 }
             };
