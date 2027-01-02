@@ -2125,8 +2125,11 @@ impl Sim {
                 continue; // PosFreeze: velocity is not applied
             }
             if ch.hitstun > 0 {
-                // Knockback fall: gravity applies regardless of the state's
-                // physics until the character lands back on the ground.
+                // GetHitVar.hittime counts down once per active simulation
+                // tick (hitpause was handled above). Gravity continues to
+                // apply while knockback is active, independently of StateDef
+                // physics.
+                ch.hitstun = ch.hitstun.saturating_sub(1);
                 ch.vel[1] += gravity;
                 ch.pos[0] += ch.vel[0] * ch.facing;
                 ch.pos[1] += ch.vel[1];
