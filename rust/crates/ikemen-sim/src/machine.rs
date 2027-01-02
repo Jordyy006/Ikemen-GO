@@ -235,7 +235,13 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         "velset" | "veladd" | "velmul" => &["x", "y"],
         "posset" | "posadd" => &["x", "y"],
         "lifeadd" | "poweradd" | "ctrlset" => &["value"],
-        "hitdef" => &["damage", "hittime", "pausetime", "air.velocity", "ground.velocity"],
+        "hitdef" => &[
+            "damage",
+            "hittime",
+            "pausetime",
+            "air.velocity",
+            "ground.velocity",
+        ],
         "hitby" | "nothitby" => &["time", "playerno", "playerid", "slot", "stack"],
         "changeanim" | "changeanim2" | "lifeset" | "powerset" => &["value"],
         "varrangeset" => &["value", "fvalue", "first", "last"],
@@ -367,7 +373,11 @@ impl StateTable {
 /// declared by `paramValue(..., VT_Int, N, ...)` in `compiler_functions.go`.
 fn csv_arity(controller: &str, param: &str) -> usize {
     match (controller, param) {
-        ("varrandom", "range") | ("hitdef", "damage") | ("hitdef", "pausetime") | ("hitdef", "air.velocity") | ("hitdef", "ground.velocity") => 2,
+        ("varrandom", "range")
+        | ("hitdef", "damage")
+        | ("hitdef", "pausetime")
+        | ("hitdef", "air.velocity")
+        | ("hitdef", "ground.velocity") => 2,
         _ => 1,
     }
 }
@@ -680,10 +690,7 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             };
             let parse_vel = |name: &str| -> Result<Option<[f32; 2]>, EvalError> {
                 match ctrl.params_csv.get(name).map(Vec::as_slice) {
-                    Some([x, y]) => Ok(Some([
-                        vm::run(x, ch)?.as_f32(),
-                        vm::run(y, ch)?.as_f32(),
-                    ])),
+                    Some([x, y]) => Ok(Some([vm::run(x, ch)?.as_f32(), vm::run(y, ch)?.as_f32()])),
                     _ => Ok(None),
                 }
             };
