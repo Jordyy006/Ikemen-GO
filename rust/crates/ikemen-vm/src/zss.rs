@@ -1234,6 +1234,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn redirect_expressions_round_trip_through_zss_emission() {
+        for source in [
+            "parent, life > 0",
+            "root, parent, life > 0",
+            "helper(7, 0), stateno = 5",
+            "target(77, 0), life > 0",
+        ] {
+            let parsed = parse_expression(source).expect("redirect expression should parse");
+            let emitted = expr_to_source(&parsed);
+            let reparsed =
+                parse_expression(&emitted).expect("emitted redirect should parse again");
+            assert_eq!(parsed, reparsed, "round-trip for {source}");
+        }
+    }
+
+    #[test]
     fn nested_if_inherits_persistent_and_ignore_hit_pause() {
         let mut compiler = ZssCompiler::new();
         let file = compiler
