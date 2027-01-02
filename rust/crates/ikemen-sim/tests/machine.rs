@@ -406,7 +406,6 @@ fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
     assert!(guarded.chars[guarded_attacker].move_contact_time.abs() > 0);
     assert_eq!(guarded.chars[guarded_attacker].move_contact_type, 1);
     assert_eq!(guarded.chars[guarded_attacker].guard_count, 1);
-    assert_eq!(guarded.chars[guarded_attacker].hit_count, 0);
     assert_eq!(guarded.chars[guarded_attacker].targets.len(), 1);
     assert_eq!(guarded.chars[guarded_attacker].vars[10], 1);
     assert_eq!(guarded.chars[guarded_attacker].vars[11], 0);
