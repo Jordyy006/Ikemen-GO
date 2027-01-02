@@ -2138,7 +2138,9 @@ impl Sim {
                 ch.pos[1] += ch.vel[1];
                 if ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
                     ch.pos[1] = 0.0;
-                    ch.vel = [0.0, 0.0];
+                    // Landing ends vertical motion, but horizontal knockback
+                    // belongs to common state 5100/5040 (friction/recovery).
+                    ch.vel[1] = 0.0;
                     ch.hitstun = 0;
                     ch.state.prev_no = ch.state.no;
                     // Standard common-state landing reaction. State 5100
