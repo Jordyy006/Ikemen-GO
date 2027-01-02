@@ -109,6 +109,8 @@ pub struct HitBySlot {
     pub player_no: Option<usize>,
     /// Engine player ID constraint (distinct from player number).
     pub player_id: Option<i32>,
+    /// Team side used by Enemy/Partner redirections (0-based).
+    pub team_side: Option<i32>,
     /// Character index of the helper's immediate parent, when applicable.
     pub parent_index: Option<usize>,
     /// Character index of the root character for helper contexts.
@@ -304,6 +306,7 @@ impl Default for CharState {
             vel: [0.0, 0.0],
             facing: 1.0,
             player_id: None,
+            team_side: None,
             parent_index: None,
             root_index: None,
             state_owner_index: None,
@@ -477,6 +480,13 @@ impl GameState {
                 Some(id) => {
                     bytes.push(1);
                     bytes.extend_from_slice(&id.to_le_bytes());
+                }
+                None => bytes.push(0),
+            }
+            match c.team_side {
+                Some(side) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&side.to_le_bytes());
                 }
                 None => bytes.push(0),
             }
