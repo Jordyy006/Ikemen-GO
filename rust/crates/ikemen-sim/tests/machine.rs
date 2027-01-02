@@ -4,7 +4,7 @@ use ikemen_air::AnimationTable;
 use ikemen_sim::eval::eval;
 use ikemen_sim::machine::{CompiledController, ExecResult, Sim, StateTable};
 use ikemen_sim::vm;
-use ikemen_state::CharState;
+use ikemen_state::{CharState, Entity, EntityKind};
 use ikemen_vm::bytecode::compile;
 use ikemen_vm::{parse_expression, CnsFile};
 
@@ -344,6 +344,7 @@ anim = 200
 [State 200, hit]
 type = HitDef
 damage = 30, 10
+fall = 1
 trigger1 = time = 0
 
 [State 200, once]
@@ -362,11 +363,87 @@ type = A
 movetype = H
 physics = N
 anim = 5000
+
+[Statedef 5100]
+type = L
+movetype = H
+physics = N
+anim = 5100
 "
 }
 
 #[test]
-fn knockback_falls_and_lands_back_in_state_zero() {
+fn hitdef_runtime_damage_components_are_applied_to_real_hits() {
+    let cns = combat_cns().replace(
+        "damage = 30, 10\ntrigger1 = time = 0",
+        "damage = 30, var(3) + 5\ntrigger1 = time = 0\n[State 200, contact]\ntype = VarSet\nv = 10\nvalue = 1\ntrigger1 = movecontact\n[State 200, hit]\ntype = VarSet\nv = 11\nvalue = 1\ntrigger1 = movehit\n[State 200, guarded]\ntype = VarSet\nv = 12\nvalue = 1\ntrigger1 = moveguarded",
+    );
+    let table = compiled(&cns);
+    let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
+
+    // A guarded collision must use the evaluated second damage component.
+    let mut guarded = Sim::new(table.clone());
+    guarded.anims = anims.clone();
+    let mut attacker = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    attacker.vars[3] = 17;
+    let guarded_attacker = guarded.add_char(attacker);
+    let defender = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        guarding: true,
+        ..CharState::default()
+    };
+    let guarded_index = guarded.add_char(defender);
+    for _ in 0..6 {
+        guarded.tick().unwrap();
+    }
+    assert_eq!(guarded.chars[guarded_index].life, 78);
+    assert!(guarded.chars[guarded_attacker].move_contact_time.abs() > 0);
+    assert_eq!(guarded.chars[guarded_attacker].move_contact_type, 1);
+    assert_eq!(guarded.chars[guarded_attacker].guard_count, 1);
+    assert_eq!(guarded.chars[guarded_attacker].targets.len(), 1);
+    assert_eq!(guarded.chars[guarded_attacker].vars[10], 1);
+    assert_eq!(guarded.chars[guarded_attacker].vars[11], 0);
+    assert_eq!(guarded.chars[guarded_attacker].vars[12], 1);
+
+    // The same HitDef must still use the first component for an ordinary hit.
+    let mut normal = Sim::new(table);
+    normal.anims = anims;
+    let mut attacker = CharState {
+        life: 100,
+        power: 1,
+        ..CharState::default()
+    };
+    attacker.vars[3] = 17;
+    let normal_attacker = normal.add_char(attacker);
+    let defender = CharState {
+        life: 100,
+        pos: [20.0, 0.0],
+        facing: -1.0,
+        ..CharState::default()
+    };
+    let normal_index = normal.add_char(defender);
+    for _ in 0..6 {
+        normal.tick().unwrap();
+    }
+    assert_eq!(normal.chars[normal_index].life, 70);
+    assert!(normal.chars[normal_attacker].move_contact_time.abs() > 0);
+    assert_eq!(normal.chars[normal_attacker].move_contact_type, 0);
+    assert_eq!(normal.chars[normal_attacker].hit_count, 1);
+    assert_eq!(normal.chars[normal_attacker].uniq_hit_count, 1);
+    assert_eq!(normal.chars[normal_attacker].targets.len(), 1);
+    assert_eq!(normal.chars[normal_attacker].vars[4], 1);
+    assert_eq!(normal.chars[normal_attacker].vars[11], 1);
+    assert_eq!(normal.chars[normal_attacker].vars[12], 0);
+}
+
+#[test]
+fn knockback_falls_and_enters_common_ground_impact_state() {
     let table = compiled(hitfall_cns());
     let (anims, _) = AnimationTable::from_text("combat.air", combat_air(), false);
     let mut sim = Sim::new(table);
@@ -394,14 +471,16 @@ fn knockback_falls_and_lands_back_in_state_zero() {
     assert!(sim.chars[ib].hitstun > 0);
 
     let mut guard = 0;
-    while sim.chars[ib].state.no != 0 && guard < 80 {
+    while sim.chars[ib].state.no != 5100 && guard < 80 {
         sim.tick().unwrap();
         guard += 1;
     }
-    assert_eq!(sim.chars[ib].state.no, 0);
+    assert_eq!(sim.chars[ib].state.no, 5100);
     assert_eq!(sim.chars[ib].pos[1], 0.0);
-    assert_eq!(sim.chars[ib].vel, [0.0, 0.0]);
-    assert_eq!(sim.chars[ib].anim_no, 0);
+    assert_eq!(sim.chars[ib].vel, [-2.0, 0.0]);
+    assert_eq!(sim.chars[ib].anim_no, 5100);
+    assert_eq!(sim.chars[ib].state.state_type, ikemen_vm::StateType::L);
+    assert_eq!(sim.chars[ib].state.physics, ikemen_vm::StateType::N);
     assert!(sim.chars[ib].pos[0] > 20.0, "knockback moved the defender");
 }
 
@@ -835,12 +914,12 @@ physics = N
 type = VarSet
 v = 0
 value = 1
-trigger1 = p2life < 100
+trigger1 = p2, life < 100
 [State 1, st]
 type = VarSet
 v = 1
 value = 1
-trigger1 = p2stateno = 300
+trigger1 = p2, stateno = 300
 ";
     let table = compiled(cns);
     let mut sim = Sim::new(table);
@@ -854,6 +933,241 @@ trigger1 = p2stateno = 300
     sim.tick().unwrap();
     assert_eq!(sim.chars[ia].vars[0], 1);
     assert_eq!(sim.chars[ia].vars[1], 1);
+}
+
+#[test]
+fn parent_root_and_stateowner_redirect_triggers_read_the_owner() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, parent]
+type = VarSet
+v = 0
+value = 1
+trigger1 = parent, life > 0
+[State 1, root]
+type = VarSet
+v = 1
+value = 1
+trigger1 = root, life > 0
+[State 1, owner]
+type = VarSet
+v = 2
+value = 1
+trigger1 = stateowner, life > 0
+[State 1, parent value]
+type = VarSet
+v = 3
+value = parent, life
+trigger1 = 1
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let parent = CharState {
+        life: 250,
+        ..CharState::default()
+    };
+    let parent_index = sim.add_char(parent);
+    let mut helper = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    helper.state.no = 1;
+    helper.parent_index = Some(parent_index);
+    helper.root_index = Some(parent_index);
+    helper.state_owner_index = Some(parent_index);
+    let helper_index = sim.add_char(helper);
+
+    sim.tick().unwrap();
+
+    assert_eq!(sim.chars[helper_index].vars[0], 1);
+    assert_eq!(sim.chars[helper_index].vars[1], 1);
+    assert_eq!(sim.chars[helper_index].vars[2], 1);
+    assert_eq!(sim.chars[helper_index].vars[3], 250);
+}
+
+#[test]
+fn helper_target_and_player_redirects_resolve_character_views() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, helper]
+type = VarSet
+v = 0
+value = 1
+trigger1 = helper(7), stateno = 5
+[State 1, target]
+type = VarSet
+v = 1
+value = 1
+trigger1 = target(77, 0), life > 0
+[State 1, player]
+type = VarSet
+v = 2
+value = 1
+trigger1 = player(2), life > 0
+[State 1, playerindex]
+type = VarSet
+v = 3
+value = 1
+trigger1 = playerindex(1), life > 0
+[State 1, playerid]
+type = VarSet
+v = 4
+value = 1
+trigger1 = playerid(42), life > 0
+[State 1, helperindex self]
+type = VarSet
+v = 5
+value = 1
+trigger1 = helperindex(0), stateno = 1
+[State 1, helperindex child]
+type = VarSet
+v = 6
+value = 1
+trigger1 = helperindex(1), stateno = 5
+[State 1, target life add]
+type = TargetLifeAdd
+value = playerid(42), life
+trigger1 = target(77, 0), life > 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut attacker = CharState {
+        life: 100,
+        player_id: Some(10),
+        ..CharState::default()
+    };
+    attacker.state.no = 1;
+    let attacker_index = sim.add_char(attacker);
+    let target = CharState {
+        life: 250,
+        player_id: Some(42),
+        ..CharState::default()
+    };
+    let target_index = sim.add_char(target);
+    sim.chars[attacker_index].targets.push(target_index);
+    sim.chars[attacker_index]
+        .target_hit_ids
+        .insert(target_index, 77);
+    sim.entities.push(Entity {
+        kind: EntityKind::Helper,
+        owner: attacker_index,
+        id: 7,
+        anim_no: 0,
+        hit_anim: 0,
+        pos: [0.0, 0.0],
+        vel: [0.0, 0.0],
+        anim_time: 0,
+        life: 10,
+        damage: 0,
+        state_no: 5,
+        state_time: 0,
+    });
+
+    sim.tick().unwrap();
+
+    for (index, value) in sim.chars[attacker_index].vars.iter().take(7).enumerate() {
+        assert_eq!(*value, 1, "redirect {index}");
+    }
+    assert_eq!(sim.chars[target_index].life, 500);
+}
+
+#[test]
+fn partner_enemy_and_enemynear_redirects_use_team_side_and_distance() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, partner]
+type = VarSet
+v = 0
+value = 1
+trigger1 = partner(0), stateno = 302
+[State 1, enemy]
+type = VarSet
+v = 1
+value = 1
+trigger1 = enemy(0), stateno = 301
+[State 1, enemynear]
+type = VarSet
+v = 2
+value = 1
+trigger1 = enemynear(0), stateno = 303
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut current = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    current.state.no = 1;
+    current.pos = [0.0, 0.0];
+    let current_index = sim.add_char(current);
+    let mut enemy_far = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    enemy_far.state.no = 301;
+    enemy_far.pos = [100.0, 0.0];
+    let _enemy_far_index = sim.add_char(enemy_far);
+    let mut partner = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    partner.state.no = 302;
+    partner.pos = [40.0, 0.0];
+    let _partner_index = sim.add_char(partner);
+    let mut enemy_near = CharState {
+        life: 100,
+        ..CharState::default()
+    };
+    enemy_near.state.no = 303;
+    enemy_near.pos = [20.0, 0.0];
+    let _enemy_near_index = sim.add_char(enemy_near);
+
+    sim.tick().unwrap();
+
+    assert_eq!(sim.chars[current_index].vars[0], 1);
+    assert_eq!(sim.chars[current_index].vars[1], 1);
+    assert_eq!(sim.chars[current_index].vars[2], 1);
+}
+
+#[test]
+fn root_and_stateowner_redirect_to_standalone_player() {
+    let cns = "\
+[Statedef 1]
+physics = N
+[State 1, root]
+type = VarSet
+v = 0
+value = 1
+trigger1 = root, life > 0
+[State 1, stateowner]
+type = VarSet
+v = 1
+value = 1
+trigger1 = stateowner, life > 0
+[State 1, missing parent]
+type = VarSet
+v = 2
+value = 1
+trigger1 = parent, life > 0
+";
+    let table = compiled(cns);
+    let mut sim = Sim::new(table);
+    let mut player = CharState {
+        life: 250,
+        ..CharState::default()
+    };
+    player.state.no = 1;
+    let index = sim.add_char(player);
+
+    sim.tick().unwrap();
+
+    // A root player has no Root target; StateOwner still resolves to itself.
+    assert_eq!(sim.chars[index].vars[0], 0);
+    assert_eq!(sim.chars[index].vars[1], 1);
+    assert_eq!(sim.chars[index].vars[2], 0);
 }
 
 #[test]
@@ -1623,4 +1937,116 @@ fn hitvelset_restores_hit_velocity_and_target_id_minus_one_means_all() {
     sim.tick().unwrap();
     assert_eq!(sim.chars[0].vel, [-2.0, -4.0]);
     assert!(sim.chars[1].life < 100);
+}
+
+#[test]
+fn hitdef_guard_damage_accepts_runtime_expressions() {
+    let table = compiled(
+        "[Statedef 200]\ntype = S\n[State 200, hit]\ntype = HitDef\ndamage = 30, var(3) + 5\ntrigger1 = 1\n",
+    );
+    let state = table.get(200).expect("attack state");
+    let hitdef = state
+        .controllers
+        .iter()
+        .find(|controller| controller.name == "hitdef")
+        .expect("HitDef controller");
+    let damage = hitdef.params_csv.get("damage").expect("CSV damage params");
+    assert_eq!(damage.len(), 2);
+
+    let mut attacker = CharState::default();
+    attacker.vars[3] = 17;
+    assert_eq!(vm::run(&damage[1], &attacker).unwrap().as_i32(), 22);
+}
+
+#[test]
+fn hitdef_compiles_runtime_pause_and_velocity_components() {
+    let table = compiled(
+        "[Statedef 200]\ntype = S\n[State 200, attack]\ntype = HitDef\ndamage = 30, var(3) + 5\npausetime = var(4), ifelse(var(5) > 0, 8, 2)\nair.velocity = var(6) * 1.5, -4\nground.velocity = 2, -var(7)\ntrigger1 = 1\n",
+    );
+    let state = table.get(200).expect("attack state");
+    let hitdef = state
+        .controllers
+        .iter()
+        .find(|controller| controller.name == "hitdef")
+        .expect("HitDef controller");
+    let mut attacker = CharState::default();
+    attacker.vars[3] = 17;
+    attacker.vars[4] = 6;
+    attacker.vars[5] = 1;
+    attacker.vars[6] = 2;
+    attacker.vars[7] = 3;
+
+    let eval_csv = |name: &str| {
+        hitdef
+            .params_csv
+            .get(name)
+            .expect("compiled CSV parameter")
+            .iter()
+            .map(|ops| vm::run(ops, &attacker).unwrap().as_f32())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(eval_csv("damage"), vec![30.0, 22.0]);
+    assert_eq!(eval_csv("pausetime"), vec![6.0, 8.0]);
+    assert_eq!(eval_csv("air.velocity"), vec![3.0, -4.0]);
+    assert_eq!(eval_csv("ground.velocity"), vec![2.0, -3.0]);
+}
+
+#[test]
+fn airborne_hit_reaction_enters_common_ground_impact_state() {
+    let table = compiled(
+        "[Statedef 0]\ntype = S\nphysics = S\nanim = 0\n[Statedef 5100]\ntype = L\nmovetype = H\nphysics = N\nanim = 5100\n",
+    );
+    let mut sim = Sim::new(table);
+    let mut defender = CharState {
+        life: 500,
+        ..CharState::default()
+    };
+    defender.pos[1] = -1.0;
+    defender.vel[1] = 2.0;
+    defender.hitstun = 3;
+    defender.fall = true;
+    defender.state.no = 5020;
+    defender.state.change_state_type(ikemen_vm::StateType::A);
+    let index = sim.add_char(defender);
+
+    sim.tick().unwrap();
+
+    assert_eq!(sim.chars[index].pos[1], 0.0);
+    assert_eq!(sim.chars[index].hitstun, 0);
+    assert_eq!(sim.chars[index].state.no, 5100);
+    assert_eq!(sim.chars[index].anim_no, 5100);
+    assert_eq!(sim.chars[index].state.move_type, ikemen_vm::MoveType::H);
+}
+
+#[test]
+fn gethit_landing_still_transitions_after_hittime_expires_in_air() {
+    let table = compiled(
+        "[Statedef 0]\ntype = S\nphysics = S\nanim = 0\n[Statedef 5040]\ntype = A\nmovetype = H\nphysics = N\nanim = 5040\n[Statedef 5100]\ntype = L\nmovetype = H\nphysics = N\nanim = 5100\n",
+    );
+    let mut sim = Sim::new(table);
+    let mut defender = CharState {
+        life: 500,
+        ..CharState::default()
+    };
+    defender.pos[1] = -10.0;
+    defender.vel[1] = 2.0;
+    defender.hitstun = 1;
+    defender.state.no = 5020;
+    defender.state.change_state_type(ikemen_vm::StateType::A);
+    defender.state.change_move_type(ikemen_vm::MoveType::H);
+    defender.state.physics = ikemen_vm::StateType::N;
+    let index = sim.add_char(defender);
+
+    sim.tick().unwrap();
+    assert_eq!(sim.chars[index].hitstun, 0);
+    assert_eq!(sim.chars[index].state.no, 5020);
+
+    for _ in 0..40 {
+        if sim.chars[index].state.no == 5040 {
+            break;
+        }
+        sim.tick().unwrap();
+    }
+    assert_eq!(sim.chars[index].state.no, 5040);
+    assert_eq!(sim.chars[index].anim_no, 5040);
 }

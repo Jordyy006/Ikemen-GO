@@ -77,6 +77,8 @@ pub struct HitDefRun {
     pub already_hit: bool,
     /// `hittime`: hitstun applied on hit.
     pub hittime: i32,
+    /// `fall`: whether the hit reaction should enter the downed/fall sequence.
+    pub fall: bool,
     /// `pausetime` first value: hitpause of the attacker.
     pub pause_attacker: i32,
     /// `pausetime` second value: hitpause of the defender.
@@ -184,6 +186,14 @@ pub struct CharState {
     /// Engine player ID. Root players are assigned their simulation index
     /// when added unless a caller supplies an explicit ID.
     pub player_id: Option<i32>,
+    /// Team side used by Enemy/Partner redirections (0-based).
+    pub team_side: Option<i32>,
+    /// Character index of the helper's immediate parent, when applicable.
+    pub parent_index: Option<usize>,
+    /// Character index of the root character for helper contexts.
+    pub root_index: Option<usize>,
+    /// Character index owning the currently executing state.
+    pub state_owner_index: Option<usize>,
     /// `AnimTime`: elapsed minus total duration (0 when the action ends).
     pub anim_remaining: i32,
     pub life: i32,
@@ -235,7 +245,15 @@ pub struct CharState {
     pub dizzy_points: i32,
     /// `hitAdd` counter and `scoreAdd`.
     pub hit_count: i32,
+    /// Number of unique targets hit during the current move.
+    pub uniq_hit_count: i32,
+    /// Number of guarded contacts during the current move.
+    pub guard_count: i32,
     pub score: i32,
+    /// Signed move-contact age; negative means contact occurred this frame.
+    pub move_contact_time: i32,
+    /// Contact type: 0 hit, 1 guarded, 2 reversed.
+    pub move_contact_type: i32,
     /// `angleSet`/`angleAdd`/`angleMul` sprite rotation in degrees.
     pub angle: f32,
     /// Extra draw offset (`offset`).
@@ -257,6 +275,8 @@ pub struct CharState {
     /// Indices of the targets this character owns (filled on a successful hit
     /// and by `TargetAdd`).
     pub targets: Vec<usize>,
+    /// Hit IDs used by Target(id,index) redirection, keyed by target character index.
+    pub target_hit_ids: std::collections::BTreeMap<usize, i32>,
     /// Velocity received from the last hit (`HitVelSet`).
     pub hit_vel: [f32; 2],
     /// Seed of the per-character PRNG used by `VarRandom`.
@@ -290,6 +310,10 @@ impl Default for CharState {
             vel: [0.0, 0.0],
             facing: 1.0,
             player_id: None,
+            team_side: None,
+            parent_index: None,
+            root_index: None,
+            state_owner_index: None,
             anim_remaining: 0,
             life: 0,
             power: 0,
@@ -318,7 +342,11 @@ impl Default for CharState {
             guard_points: 0,
             dizzy_points: 0,
             hit_count: 0,
+            uniq_hit_count: 0,
+            guard_count: 0,
             score: 0,
+            move_contact_time: 0,
+            move_contact_type: 0,
             angle: 0.0,
             offset: [0.0, 0.0],
             attack_dist: 0.0,
@@ -330,6 +358,7 @@ impl Default for CharState {
             push_enabled: true,
             screen_bound: true,
             targets: Vec::new(),
+            target_hit_ids: std::collections::BTreeMap::new(),
             hit_vel: [0.0, 0.0],
             var_seed: 1,
             last_hit_attr: String::new(),
@@ -460,6 +489,22 @@ impl GameState {
                 }
                 None => bytes.push(0),
             }
+            match c.team_side {
+                Some(side) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&side.to_le_bytes());
+                }
+                None => bytes.push(0),
+            }
+            for index in [c.parent_index, c.root_index, c.state_owner_index] {
+                match index {
+                    Some(index) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&(index as u32).to_le_bytes());
+                    }
+                    None => bytes.push(0),
+                }
+            }
             bytes.extend_from_slice(&c.life.to_le_bytes());
             bytes.extend_from_slice(&c.power.to_le_bytes());
             bytes.extend_from_slice(&c.anim_no.to_le_bytes());
@@ -494,6 +539,7 @@ impl GameState {
                     bytes.extend_from_slice(&h.guard_damage.to_le_bytes());
                     bytes.push(u8::from(h.already_hit));
                     bytes.extend_from_slice(&h.hittime.to_le_bytes());
+                    bytes.push(u8::from(h.fall));
                     bytes.extend_from_slice(&h.pause_attacker.to_le_bytes());
                     bytes.extend_from_slice(&h.pause_defender.to_le_bytes());
                     for flag in [&h.hitflag, &h.guardflag] {
@@ -549,7 +595,11 @@ impl GameState {
                 c.guard_points,
                 c.dizzy_points,
                 c.hit_count,
+                c.uniq_hit_count,
+                c.guard_count,
                 c.score,
+                c.move_contact_time,
+                c.move_contact_type,
             ] {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
@@ -576,6 +626,11 @@ impl GameState {
             }
             for t in &c.targets {
                 bytes.extend_from_slice(&(*t as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&(c.target_hit_ids.len() as u32).to_le_bytes());
+            for (target, hit_id) in &c.target_hit_ids {
+                bytes.extend_from_slice(&(*target as u32).to_le_bytes());
+                bytes.extend_from_slice(&hit_id.to_le_bytes());
             }
             bytes.extend_from_slice(&c.var_seed.to_le_bytes());
             bytes.extend_from_slice(&(c.last_hit_attr.len() as u32).to_le_bytes());

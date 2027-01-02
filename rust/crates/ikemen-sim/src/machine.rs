@@ -16,7 +16,7 @@ use ikemen_vm::bytecode::{compile, Op};
 use ikemen_vm::{parse_expression, CnsFile, MoveType, Physics, StateDef, StateType};
 use thiserror::Error;
 
-use crate::eval::{eval, EvalError, Value};
+use crate::eval::{eval, EvalError};
 use crate::vm;
 
 /// Error raised while pre-compiling a CNS file into bytecode.
@@ -235,7 +235,14 @@ fn wanted_params(name: &str) -> Option<&'static [&'static str]> {
         "velset" | "veladd" | "velmul" => &["x", "y"],
         "posset" | "posadd" => &["x", "y"],
         "lifeadd" | "poweradd" | "ctrlset" => &["value"],
-        "hitdef" => &["damage", "hittime"],
+        "hitdef" => &[
+            "damage",
+            "hittime",
+            "fall",
+            "pausetime",
+            "air.velocity",
+            "ground.velocity",
+        ],
         "hitby" | "nothitby" => &["time", "playerno", "playerid", "slot", "stack"],
         "changeanim" | "changeanim2" | "lifeset" | "powerset" => &["value"],
         "varrangeset" => &["value", "fvalue", "first", "last"],
@@ -299,6 +306,8 @@ impl StateTable {
                         let arity = csv_arity(&ctrl.name, name);
                         let sources = if arity > 1 {
                             split_csv_params(raw, arity)
+                        } else if is_redirect_expression(raw) {
+                            vec![raw.trim().to_string()]
                         } else {
                             // Single-value params ignore trailing CSV values
                             // until those components are implemented, without
@@ -367,7 +376,11 @@ impl StateTable {
 /// declared by `paramValue(..., VT_Int, N, ...)` in `compiler_functions.go`.
 fn csv_arity(controller: &str, param: &str) -> usize {
     match (controller, param) {
-        ("varrandom", "range") | ("hitdef", "damage") | ("hitdef", "pausetime") => 2,
+        ("varrandom", "range")
+        | ("hitdef", "damage")
+        | ("hitdef", "pausetime")
+        | ("hitdef", "air.velocity")
+        | ("hitdef", "ground.velocity") => 2,
         _ => 1,
     }
 }
@@ -398,6 +411,33 @@ fn split_csv_params(raw: &str, limit: usize) -> Vec<String> {
     parts
 }
 
+fn is_redirect_expression(raw: &str) -> bool {
+    let parts = split_csv_params(raw, 2);
+    if parts.len() < 2 {
+        return false;
+    }
+    let prefix = parts[0].trim().to_ascii_lowercase();
+    [
+        "parent",
+        "root",
+        "p2",
+        "stateowner",
+        "helper",
+        "target",
+        "partner",
+        "enemy",
+        "enemynear",
+        "playerid",
+        "player",
+        "playerindex",
+        "helperindex",
+    ]
+    .iter()
+    .any(|name| {
+        prefix == *name || (prefix.starts_with(&format!("{name}(")) && prefix.ends_with(')'))
+    })
+}
+
 /// Result of running one compiled controller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecResult {
@@ -409,16 +449,21 @@ pub enum ExecResult {
 /// Trigger combination: all `triggerall` must pass, then any numbered group
 /// passes when every line with that number is true.
 pub fn triggers_pass(ctrl: &CompiledController, ch: &CharState) -> Result<bool, EvalError> {
-    Ok(check_triggers(ctrl, ch, None, &mut BTreeSet::new()))
+    Ok(check_triggers(
+        ctrl,
+        ch,
+        &vm::RedirectContext::default(),
+        &mut BTreeSet::new(),
+    ))
 }
 
 fn check_triggers(
     ctrl: &CompiledController,
     ch: &CharState,
-    enemy: Option<&CharState>,
+    redirects: &vm::RedirectContext<'_>,
     warnings: &mut BTreeSet<String>,
 ) -> bool {
-    let mut holds = |ops: &[Op]| match vm::run_with(ops, ch, enemy) {
+    let mut holds = |ops: &[Op]| match vm::run_with_redirects(ops, ch, redirects) {
         Ok(v) => v.truthy(),
         Err(e) => {
             warnings.insert(e.to_string());
@@ -448,31 +493,28 @@ fn check_triggers(
     false
 }
 
-fn param(
+fn param_i32_with_redirects(
     ctrl: &CompiledController,
     name: &str,
     ch: &CharState,
-) -> Result<Option<Value>, EvalError> {
+    redirects: &vm::RedirectContext<'_>,
+) -> Result<Option<i32>, EvalError> {
     match ctrl.params.get(name) {
-        Some(ops) => Ok(Some(vm::run(ops, ch)?)),
+        Some(ops) => Ok(Some(vm::run_with_redirects(ops, ch, redirects)?.as_i32())),
         None => Ok(None),
     }
 }
 
-fn param_i32(
+fn param_f32_with_redirects(
     ctrl: &CompiledController,
     name: &str,
     ch: &CharState,
-) -> Result<Option<i32>, EvalError> {
-    Ok(param(ctrl, name, ch)?.map(|v| v.as_i32()))
-}
-
-fn param_f32(
-    ctrl: &CompiledController,
-    name: &str,
-    ch: &CharState,
+    redirects: &vm::RedirectContext<'_>,
 ) -> Result<Option<f32>, EvalError> {
-    Ok(param(ctrl, name, ch)?.map(|v| v.as_f32()))
+    match ctrl.params.get(name) {
+        Some(ops) => Ok(Some(vm::run_with_redirects(ops, ch, redirects)?.as_f32())),
+        None => Ok(None),
+    }
 }
 
 /// Raw (non-expression) integer parameter, used by auxiliary controllers.
@@ -503,20 +545,28 @@ pub fn execute(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResu
 
 /// Runs the controller itself, triggers already checked.
 fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, EvalError> {
+    apply_with_redirects(ctrl, ch, &vm::RedirectContext::default())
+}
+
+fn apply_with_redirects(
+    ctrl: &CompiledController,
+    ch: &mut CharState,
+    redirects: &vm::RedirectContext<'_>,
+) -> Result<ExecResult, EvalError> {
     match ctrl.name.as_str() {
         // Without custom states from throws, SelfState and ChangeAnim2 behave
         // like ChangeState and ChangeAnim.
         "changestate" | "selfstate" => {
-            let target = param_i32(ctrl, "value", ch)?.unwrap_or(0);
-            if let Some(c) = param_i32(ctrl, "ctrl", ch)? {
+            let target = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
+            if let Some(c) = param_i32_with_redirects(ctrl, "ctrl", ch, redirects)? {
                 ch.ctrl = c != 0;
             }
             ch.pending_state = Some(target);
             Ok(ExecResult::Executed)
         }
         "varset" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             if let Ok(i) = usize::try_from(index) {
                 if let Some(slot) = ch.vars.get_mut(i) {
                     *slot = value;
@@ -525,8 +575,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "fvarset" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0.0);
             if let Ok(i) = usize::try_from(index) {
                 if let Some(slot) = ch.fvars.get_mut(i) {
                     *slot = value;
@@ -535,8 +585,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "varadd" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             if let Ok(i) = usize::try_from(index) {
                 if let Some(slot) = ch.vars.get_mut(i) {
                     *slot = slot.wrapping_add(value);
@@ -545,8 +595,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "fvaradd" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0.0);
             if let Ok(i) = usize::try_from(index) {
                 if let Some(slot) = ch.fvars.get_mut(i) {
                     *slot += value;
@@ -556,55 +606,55 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "velset" => {
             // Only the components that are written change.
-            let x = param_f32(ctrl, "x", ch)?;
-            let y = param_f32(ctrl, "y", ch)?;
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?;
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?;
             ch.vel = [x.unwrap_or(ch.vel[0]), y.unwrap_or(ch.vel[1])];
             Ok(ExecResult::Executed)
         }
         "veladd" => {
-            let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
-            let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?.unwrap_or(0.0);
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?.unwrap_or(0.0);
             ch.vel[0] += x;
             ch.vel[1] += y;
             Ok(ExecResult::Executed)
         }
         "velmul" => {
-            let x = param_f32(ctrl, "x", ch)?.unwrap_or(1.0);
-            let y = param_f32(ctrl, "y", ch)?.unwrap_or(1.0);
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?.unwrap_or(1.0);
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?.unwrap_or(1.0);
             ch.vel[0] *= x;
             ch.vel[1] *= y;
             Ok(ExecResult::Executed)
         }
         "posset" => {
-            let x = param_f32(ctrl, "x", ch)?;
-            let y = param_f32(ctrl, "y", ch)?;
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?;
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?;
             ch.pos = [x.unwrap_or(ch.pos[0]), y.unwrap_or(ch.pos[1])];
             Ok(ExecResult::Executed)
         }
         "posadd" => {
-            let x = param_f32(ctrl, "x", ch)?.unwrap_or(0.0);
-            let y = param_f32(ctrl, "y", ch)?.unwrap_or(0.0);
+            let x = param_f32_with_redirects(ctrl, "x", ch, redirects)?.unwrap_or(0.0);
+            let y = param_f32_with_redirects(ctrl, "y", ch, redirects)?.unwrap_or(0.0);
             ch.pos[0] += x * ch.facing;
             ch.pos[1] += y;
             Ok(ExecResult::Executed)
         }
         "lifeadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.life = ch.life.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "poweradd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.power = ch.power.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "ctrlset" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.ctrl = v != 0;
             Ok(ExecResult::Executed)
         }
         "changeanim" | "changeanim2" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.anim_no = v;
                 // The tick increments anim_time afterwards, landing on 0.
                 ch.anim_time = -1;
@@ -612,15 +662,18 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "varrangeset" => {
-            let first = param_i32(ctrl, "first", ch)?.unwrap_or(0).max(0) as usize;
-            let last = param_i32(ctrl, "last", ch)?.map(|v| v.max(0) as usize);
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            let first = param_i32_with_redirects(ctrl, "first", ch, redirects)?
+                .unwrap_or(0)
+                .max(0) as usize;
+            let last =
+                param_i32_with_redirects(ctrl, "last", ch, redirects)?.map(|v| v.max(0) as usize);
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 let end = last.map_or(ch.vars.len(), |l| (l + 1).min(ch.vars.len()));
                 if let Some(range) = ch.vars.get_mut(first..end) {
                     range.fill(v);
                 }
             }
-            if let Some(v) = param_f32(ctrl, "fvalue", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "fvalue", ch, redirects)? {
                 let end = last.map_or(ch.fvars.len(), |l| (l + 1).min(ch.fvars.len()));
                 if let Some(range) = ch.fvars.get_mut(first..end) {
                     range.fill(v);
@@ -638,37 +691,51 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "null" => Ok(ExecResult::Executed),
         "lifeset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.life = v.max(0);
             }
             Ok(ExecResult::Executed)
         }
         "powerset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.power = v.max(0);
             }
             Ok(ExecResult::Executed)
         }
         "hitdef" => {
-            let damage = param_i32(ctrl, "damage", ch)?.unwrap_or(0);
-            let guard_damage = ctrl
-                .raw_params
-                .get("damage")
-                .and_then(|raw| raw.split(',').nth(1))
-                .and_then(|s| s.trim().parse::<i32>().ok())
-                .unwrap_or(0);
-            let hittime = param_i32(ctrl, "hittime", ch)?.unwrap_or(12).max(0);
-            let mut pauses = [3i32, 3i32];
-            if let Some(raw) = ctrl.raw_params.get("pausetime") {
-                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<i32>().ok());
-                if let Some(a) = it.next() {
-                    pauses[0] = a.max(0);
-                    pauses[1] = pauses[0];
+            let damage = param_i32_with_redirects(ctrl, "damage", ch, redirects)?.unwrap_or(0);
+            // The second damage component is an expression too (not a
+            // literal-only CSV field). Evaluate its compiled form so values
+            // such as `var(3)` and `ifelse(...)` behave like the first
+            // component and are evaluated in the attacker's state context.
+            let guard_damage = match ctrl.params_csv.get("damage").map(Vec::as_slice) {
+                Some([_, guard]) => vm::run(guard, ch)?.as_i32(),
+                _ => 0,
+            };
+            let hittime = param_i32_with_redirects(ctrl, "hittime", ch, redirects)?
+                .unwrap_or(12)
+                .max(0);
+            let fall = param_i32_with_redirects(ctrl, "fall", ch, redirects)?.unwrap_or(0) != 0;
+            // Do not clear move-contact data when re-evaluating an active
+            // HitDef after hitpause. The engine ages MoveContact independently;
+            // MoveHitReset is the explicit controller that clears this window.
+            let pauses = match ctrl.params_csv.get("pausetime").map(Vec::as_slice) {
+                Some([attacker, defender]) => [
+                    vm::run_with_redirects(attacker, ch, redirects)?
+                        .as_i32()
+                        .max(0),
+                    vm::run_with_redirects(defender, ch, redirects)?
+                        .as_i32()
+                        .max(0),
+                ],
+                Some([attacker]) => {
+                    let value = vm::run_with_redirects(attacker, ch, redirects)?
+                        .as_i32()
+                        .max(0);
+                    [value, value]
                 }
-                if let Some(b) = it.next() {
-                    pauses[1] = b.max(0);
-                }
-            }
+                _ => [3, 3],
+            };
             let flag = |name: &str, default: &str| -> String {
                 ctrl.raw_params
                     .get(name)
@@ -676,22 +743,27 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| default.to_string())
             };
-            let parse_vel = |name: &str| -> Option<[f32; 2]> {
-                let raw = ctrl.raw_params.get(name)?;
-                let mut it = raw.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
-                Some([it.next()?, it.next()?])
+            let parse_vel = |name: &str| -> Result<Option<[f32; 2]>, EvalError> {
+                match ctrl.params_csv.get(name).map(Vec::as_slice) {
+                    Some([x, y]) => Ok(Some([
+                        vm::run_with_redirects(x, ch, redirects)?.as_f32(),
+                        vm::run_with_redirects(y, ch, redirects)?.as_f32(),
+                    ])),
+                    _ => Ok(None),
+                }
             };
             ch.hitdef = Some(HitDefRun {
                 damage,
                 guard_damage,
                 already_hit: false,
                 hittime,
+                fall,
                 pause_attacker: pauses[0],
                 pause_defender: pauses[1],
                 hitflag: flag("hitflag", "MAF"),
                 guardflag: flag("guardflag", "MA"),
-                air_velocity: parse_vel("air.velocity").unwrap_or([2.0, -4.0]),
-                ground_velocity: parse_vel("ground.velocity").unwrap_or([2.0, -4.0]),
+                air_velocity: parse_vel("air.velocity")?.unwrap_or([2.0, -4.0]),
+                ground_velocity: parse_vel("ground.velocity")?.unwrap_or([2.0, -4.0]),
                 attr: ctrl
                     .raw_params
                     .get("attr")
@@ -701,7 +773,8 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "posfreeze" => {
-            ch.pos_freeze = param_i32(ctrl, "value", ch)?.unwrap_or(1) != 0;
+            ch.pos_freeze =
+                param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(1) != 0;
             Ok(ExecResult::Executed)
         }
         "statetypeset" => {
@@ -723,95 +796,95 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "sprpriority" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.spr_priority = v;
             }
             Ok(ExecResult::Executed)
         }
         "redlifeadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.red_life = ch.red_life.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "redlifeset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.red_life = v;
             }
             Ok(ExecResult::Executed)
         }
         "guardpointsadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.guard_points = ch.guard_points.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "guardpointsset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.guard_points = v;
             }
             Ok(ExecResult::Executed)
         }
         "dizzypointsadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.dizzy_points = ch.dizzy_points.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "dizzypointsset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.dizzy_points = v;
             }
             Ok(ExecResult::Executed)
         }
         "hitadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.hit_count = ch.hit_count.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "scoreadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.score = ch.score.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "angleset" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.angle = v;
             }
             Ok(ExecResult::Executed)
         }
         "angleadd" => {
-            ch.angle += param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+            ch.angle += param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0.0);
             Ok(ExecResult::Executed)
         }
         "anglemul" => {
-            ch.angle *= param_f32(ctrl, "value", ch)?.unwrap_or(1.0);
+            ch.angle *= param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(1.0);
             Ok(ExecResult::Executed)
         }
         "attackdist" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.attack_dist = v;
             }
             Ok(ExecResult::Executed)
         }
         "attackmulset" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.attack_mult = v;
             }
             Ok(ExecResult::Executed)
         }
         "defencemulset" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.defence_mult = v;
             }
             Ok(ExecResult::Executed)
         }
         "groundleveloffset" => {
-            if let Some(v) = param_f32(ctrl, "value", ch)? {
+            if let Some(v) = param_f32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.ground_level_offset = v;
             }
             Ok(ExecResult::Executed)
         }
         "hitvelset" => {
-            let x = param_i32(ctrl, "x", ch)?.unwrap_or(1) != 0;
-            let y = param_i32(ctrl, "y", ch)?.unwrap_or(1) != 0;
+            let x = param_i32_with_redirects(ctrl, "x", ch, redirects)?.unwrap_or(1) != 0;
+            let y = param_i32_with_redirects(ctrl, "y", ch, redirects)?.unwrap_or(1) != 0;
             if x {
                 ch.vel[0] = ch.hit_vel[0];
             }
@@ -821,7 +894,7 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "hitfallset" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(-1);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(-1);
             if v >= 0 {
                 ch.fall = v != 0;
             }
@@ -830,33 +903,35 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         "hitfallvel" => Ok(ExecResult::Executed), // reduced: no fall velocity table yet
         "movehitreset" => {
             ch.hitdef = None;
+            ch.move_contact_time = 0;
+            ch.move_contact_type = 0;
             Ok(ExecResult::Executed)
         }
         "assertspecial" => Ok(ExecResult::Executed), // flags not modelled yet
         "playerpush" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.push_enabled = v != 0;
             }
             Ok(ExecResult::Executed)
         }
         "screenbound" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.screen_bound = v != 0;
             }
             Ok(ExecResult::Executed)
         }
         "offset" => {
-            if let Some(x) = param_f32(ctrl, "x", ch)? {
+            if let Some(x) = param_f32_with_redirects(ctrl, "x", ch, redirects)? {
                 ch.offset[0] = x;
             }
-            if let Some(y) = param_f32(ctrl, "y", ch)? {
+            if let Some(y) = param_f32_with_redirects(ctrl, "y", ch, redirects)? {
                 ch.offset[1] = y;
             }
             Ok(ExecResult::Executed)
         }
         "depth" => Ok(ExecResult::Executed), // z-depth is not modelled in the 2D loop yet
         "varrandom" => {
-            let v = param_i32(ctrl, "v", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
             // `paramValue(..., "range", VT_Int, 2, false)` in Go: one value is
             // the upper bound [0, n], two values are [min, max].
             let (min, max) = match ctrl.params_csv.get("range").map(Vec::as_slice) {
@@ -875,18 +950,18 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             Ok(ExecResult::Executed)
         }
         "roundtimeadd" => {
-            let v = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let v = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.pending_round_time_add = ch.pending_round_time_add.wrapping_add(v);
             Ok(ExecResult::Executed)
         }
         "roundtimeset" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.pending_round_time_set = Some(v);
             }
             Ok(ExecResult::Executed)
         }
         "trans" => {
-            if let Some(v) = param_i32(ctrl, "value", ch)? {
+            if let Some(v) = param_i32_with_redirects(ctrl, "value", ch, redirects)? {
                 ch.trans = v;
             }
             Ok(ExecResult::Executed)
@@ -968,18 +1043,19 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
             } else if let Some(value2) = legacy_value2 {
                 (Some(1usize), Some(value2.as_str()))
             } else {
-                let index = param_i32(ctrl, "slot", ch)?
+                let index = param_i32_with_redirects(ctrl, "slot", ch, redirects)?
                     .map(|value| value.max(0) as usize)
                     .map(|value| if value >= 8 { 0 } else { value });
                 (index, ctrl.raw_params.get("attr").map(String::as_str))
             };
 
-            let time = param_i32(ctrl, "time", ch)?.unwrap_or(1);
-            let player_no = param_i32(ctrl, "playerno", ch)?
+            let time = param_i32_with_redirects(ctrl, "time", ch, redirects)?.unwrap_or(1);
+            let player_no = param_i32_with_redirects(ctrl, "playerno", ch, redirects)?
                 .filter(|value| *value > 0)
                 .and_then(|value| usize::try_from(value - 1).ok());
-            let player_id = param_i32(ctrl, "playerid", ch)?.filter(|value| *value >= 0);
-            let stack = param_i32(ctrl, "stack", ch)?.unwrap_or(0) != 0;
+            let player_id = param_i32_with_redirects(ctrl, "playerid", ch, redirects)?
+                .filter(|value| *value >= 0);
+            let stack = param_i32_with_redirects(ctrl, "stack", ch, redirects)?.unwrap_or(0) != 0;
             let attr = attr_raw
                 .map(|value| value.trim().trim_matches('"').to_ascii_uppercase())
                 .filter(|value| !value.is_empty());
@@ -1018,7 +1094,7 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         "mapset" => {
             if let Some(key) = first_raw(ctrl, &["map", "name"]) {
                 let key = key.trim().trim_matches('"').to_string();
-                let value = param_i32(ctrl, "value", ch)?
+                let value = param_i32_with_redirects(ctrl, "value", ch, redirects)?
                     .or_else(|| raw_i32(ctrl, "value"))
                     .unwrap_or(0);
                 ch.ext.map.insert(key, value);
@@ -1027,14 +1103,14 @@ fn apply(ctrl: &CompiledController, ch: &mut CharState) -> Result<ExecResult, Ev
         }
         "zsslet" => {
             if let Some(name) = first_raw(ctrl, &["name"]) {
-                let value = param_f32(ctrl, "value", ch)?.unwrap_or(0.0);
+                let value = param_f32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0.0);
                 ch.locals.insert(name.trim().to_ascii_lowercase(), value);
             }
             Ok(ExecResult::Executed)
         }
         "zsssysvarset" => {
-            let index = param_i32(ctrl, "v", ch)?.unwrap_or(0);
-            let value = param_i32(ctrl, "value", ch)?.unwrap_or(0);
+            let index = param_i32_with_redirects(ctrl, "v", ch, redirects)?.unwrap_or(0);
+            let value = param_i32_with_redirects(ctrl, "value", ch, redirects)?.unwrap_or(0);
             ch.sysvars.insert(index, value);
             Ok(ExecResult::Executed)
         }
@@ -1446,6 +1522,13 @@ impl Sim {
         if self.chars[idx].player_id.is_none() {
             self.chars[idx].player_id = Some(idx as i32);
         }
+        if self.chars[idx].team_side.is_none() {
+            self.chars[idx].team_side = Some((idx % 2) as i32);
+        }
+        // A root player has no Root redirect target; helpers carry a root_index.
+        if self.chars[idx].state_owner_index.is_none() {
+            self.chars[idx].state_owner_index = Some(idx);
+        }
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
         idx
@@ -1467,9 +1550,37 @@ impl Sim {
         if self.chars[idx].player_id.is_none() {
             self.chars[idx].player_id = Some(idx as i32);
         }
+        if self.chars[idx].team_side.is_none() {
+            self.chars[idx].team_side = Some((idx % 2) as i32);
+        }
+        // A root player has no Root redirect target; helpers carry a root_index.
+        if self.chars[idx].state_owner_index.is_none() {
+            self.chars[idx].state_owner_index = Some(idx);
+        }
         self.round_wins.push(0);
         let _ = self.enter_state(idx);
         idx
+    }
+
+    fn p2_for(&self, i: usize) -> Option<&CharState> {
+        let current = self.chars.get(i)?;
+        let side = current.team_side?;
+        self.chars
+            .iter()
+            .enumerate()
+            .filter(|(index, candidate)| {
+                *index != i
+                    && candidate.life > 0
+                    && candidate.team_side.is_some_and(|other| other != side)
+            })
+            .min_by(|(_, left), (_, right)| {
+                let distance = |candidate: &CharState| {
+                    (candidate.pos[0] - current.pos[0]).powi(2)
+                        + (candidate.pos[1] - current.pos[1]).powi(2)
+                };
+                distance(left).total_cmp(&distance(right))
+            })
+            .map(|(_, candidate)| candidate)
     }
 
     fn state_table_for(&self, i: usize) -> &StateTable {
@@ -1600,7 +1711,7 @@ impl Sim {
                     .retain(|e| !(e.kind == EntityKind::Explod && e.owner == i));
             }
         }
-        self.apply_physics();
+        self.apply_physics()?;
         self.push_and_clamp();
         for (i, was_hitpaused) in hitpaused_this_tick.iter().copied().enumerate() {
             if was_hitpaused {
@@ -1770,12 +1881,29 @@ impl Sim {
             if !ready {
                 continue;
             }
-            let enemy = if i == 0 {
-                self.chars.get(1)
-            } else {
-                self.chars.first()
+            let redirect_chars = self.chars.clone();
+            let redirect_entities = self.entities.clone();
+            let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
+            let redirects = vm::RedirectContext {
+                parent: self.chars[i]
+                    .parent_index
+                    .and_then(|index| redirect_chars.get(index)),
+                root: self.chars[i]
+                    .root_index
+                    .and_then(|index| redirect_chars.get(index)),
+                p2: p2_id.and_then(|id| {
+                    redirect_chars
+                        .iter()
+                        .find(|candidate| candidate.player_id == Some(id))
+                }),
+                state_owner: self.chars[i]
+                    .state_owner_index
+                    .and_then(|index| redirect_chars.get(index)),
+                chars: &redirect_chars,
+                entities: &redirect_entities,
+                current_index: Some(i),
             };
-            if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+            if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                 continue;
             }
             self.chars[i].common_state_ps.get_mut(&common_no).unwrap()[index] =
@@ -1785,9 +1913,9 @@ impl Sim {
                     ctrl.persistent
                 };
             let result = if ctrl.name.starts_with("target") {
-                run_target_controller(ctrl, &mut self.chars, i)
+                run_target_controller(ctrl, &mut self.chars, i, &redirects)
             } else {
-                apply(ctrl, &mut self.chars[i])
+                apply_with_redirects(ctrl, &mut self.chars[i], &redirects)
             };
             if let Err(e) = result {
                 self.warnings.insert(e.to_string());
@@ -1833,12 +1961,29 @@ impl Sim {
                 if !ready {
                     continue;
                 }
-                let enemy = if i == 0 {
-                    self.chars.get(1)
-                } else {
-                    self.chars.first()
+                let redirect_chars = self.chars.clone();
+                let redirect_entities = self.entities.clone();
+                let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
+                let redirects = vm::RedirectContext {
+                    parent: self.chars[i]
+                        .parent_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    root: self.chars[i]
+                        .root_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    p2: p2_id.and_then(|id| {
+                        redirect_chars
+                            .iter()
+                            .find(|candidate| candidate.player_id == Some(id))
+                    }),
+                    state_owner: self.chars[i]
+                        .state_owner_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    chars: &redirect_chars,
+                    entities: &redirect_entities,
+                    current_index: Some(i),
                 };
-                if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+                if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
                 self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
@@ -1847,9 +1992,9 @@ impl Sim {
                     ctrl.persistent
                 };
                 let result = if ctrl.name.starts_with("target") {
-                    run_target_controller(ctrl, &mut self.chars, i)
+                    run_target_controller(ctrl, &mut self.chars, i, &redirects)
                 } else {
-                    apply(ctrl, &mut self.chars[i])
+                    apply_with_redirects(ctrl, &mut self.chars[i], &redirects)
                 };
                 if let Err(e) = result {
                     self.warnings.insert(e.to_string());
@@ -1900,6 +2045,12 @@ impl Sim {
     }
 
     fn tick_char(&mut self, i: usize) -> Result<(), EvalError> {
+        // Advance contact age once per active tick; hitpause freezes this counter.
+        if self.chars[i].move_contact_time < 0 {
+            self.chars[i].move_contact_time = 1;
+        } else if self.chars[i].move_contact_time > 0 {
+            self.chars[i].move_contact_time = self.chars[i].move_contact_time.saturating_add(1);
+        }
         // Go's actionRun executes the global/player minus states in order.
         // State -4 is global, -3/-2 are player-wide, and -1 is command input.
         let mut common_changed = false;
@@ -1953,12 +2104,29 @@ impl Sim {
                     ch.anim_remaining = remaining;
                     ch.anim_elem = elem;
                 }
-                let enemy = if i == 0 {
-                    self.chars.get(1)
-                } else {
-                    self.chars.first()
+                let redirect_chars = self.chars.clone();
+                let redirect_entities = self.entities.clone();
+                let p2_id = self.p2_for(i).and_then(|enemy| enemy.player_id);
+                let redirects = vm::RedirectContext {
+                    parent: self.chars[i]
+                        .parent_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    root: self.chars[i]
+                        .root_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    p2: p2_id.and_then(|id| {
+                        redirect_chars
+                            .iter()
+                            .find(|candidate| candidate.player_id == Some(id))
+                    }),
+                    state_owner: self.chars[i]
+                        .state_owner_index
+                        .and_then(|index| redirect_chars.get(index)),
+                    chars: &redirect_chars,
+                    entities: &redirect_entities,
+                    current_index: Some(i),
                 };
-                if !check_triggers(ctrl, &self.chars[i], enemy, &mut self.warnings) {
+                if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
                     continue;
                 }
                 self.chars[i].state.ps[n] = if ctrl.persistent == 0 {
@@ -1967,9 +2135,9 @@ impl Sim {
                     ctrl.persistent
                 };
                 let result = if ctrl.name.starts_with("target") {
-                    run_target_controller(ctrl, &mut self.chars, i)
+                    run_target_controller(ctrl, &mut self.chars, i, &redirects)
                 } else {
-                    apply(ctrl, &mut self.chars[i])
+                    apply_with_redirects(ctrl, &mut self.chars[i], &redirects)
                 };
                 if let Err(e) = result {
                     self.warnings.insert(e.to_string());
@@ -2097,8 +2265,9 @@ impl Sim {
         Ok(())
     }
 
-    fn apply_physics(&mut self) {
-        for ch in &mut self.chars {
+    fn apply_physics(&mut self) -> Result<(), EvalError> {
+        let mut landed = Vec::new();
+        for (index, ch) in self.chars.iter_mut().enumerate() {
             let gravity = if ch.gravity > 0.0 {
                 ch.gravity
             } else {
@@ -2111,33 +2280,53 @@ impl Sim {
                 continue; // PosFreeze: velocity is not applied
             }
             if ch.hitstun > 0 {
-                // Knockback fall: gravity applies regardless of the state's
-                // physics until the character lands back on the ground.
+                // GetHitVar.hittime counts down once per active simulation
+                // tick (hitpause was handled above). Gravity continues to
+                // apply while knockback is active, independently of StateDef
+                // physics.
+                ch.hitstun = ch.hitstun.saturating_sub(1);
                 ch.vel[1] += gravity;
                 ch.pos[0] += ch.vel[0] * ch.facing;
                 ch.pos[1] += ch.vel[1];
                 if ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
                     ch.pos[1] = 0.0;
-                    ch.vel = [0.0, 0.0];
+                    // Landing ends vertical motion, but horizontal knockback
+                    // belongs to common state 5100/5040 (friction/recovery).
+                    ch.vel[1] = 0.0;
                     ch.hitstun = 0;
                     ch.state.prev_no = ch.state.no;
-                    ch.state.no = 0;
+                    // Standard common-state landing reaction. State 5100
+                    // owns the character-specific ground-impact/lie-down
+                    // behavior; do not silently reset to the idle state.
+                    ch.state.no = if ch.fall { 5100 } else { 5040 };
                     ch.state.time = 0;
                     ch.state.ps.clear();
-                    ch.anim_no = 0;
-                    ch.anim_time = 0;
+                    landed.push(index);
                 }
                 continue;
             }
-            if ch.state.physics == StateType::A {
+            // A GetHit state can use Physics = N while its airborne
+            // knockback is still in flight. Keep gravity active after
+            // GetHitVar.hittime reaches zero until that reaction lands.
+            let airborne_gethit =
+                ch.state.move_type == MoveType::H && (ch.pos[1] < 0.0 || ch.vel[1] != 0.0);
+            let airborne = ch.state.physics == StateType::A || airborne_gethit;
+            if airborne {
                 ch.vel[1] += gravity;
             }
             ch.pos[0] += ch.vel[0] * ch.facing;
             ch.pos[1] += ch.vel[1];
             // Ground level is y = 0 in this reduced model.
-            if ch.state.physics == StateType::A && ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
+            if airborne && ch.pos[1] >= 0.0 && ch.vel[1] > 0.0 {
                 ch.pos[1] = 0.0;
                 ch.vel[1] = 0.0;
+                if ch.state.move_type == MoveType::H {
+                    ch.state.prev_no = ch.state.no;
+                    ch.state.no = if ch.fall { 5100 } else { 5040 };
+                    ch.state.time = 0;
+                    ch.state.ps.clear();
+                    landed.push(index);
+                }
             }
             // Friction from `Char.posUpdate`: standing 0.85 (zero below 1),
             // crouching 0.82.
@@ -2152,6 +2341,13 @@ impl Sim {
                 _ => {}
             }
         }
+        // Apply the destination StateDef after releasing the mutable character
+        // iteration, so its state type, move type, physics, animation and ctrl
+        // settings take effect on the landing frame.
+        for index in landed {
+            self.enter_state(index)?;
+        }
+        Ok(())
     }
 
     /// Idle characters face their opponent, overlapping characters push each
@@ -2204,6 +2400,8 @@ impl Sim {
     /// Helpers run a reduced state machine on their owner's state table:
     /// state `anim`, controllers, `ChangeState` and velocity integration.
     fn tick_helpers(&mut self) {
+        let redirect_chars = self.chars.clone();
+        let redirect_entities = self.entities.clone();
         for idx in 0..self.entities.len() {
             if self.entities[idx].kind != EntityKind::Helper {
                 continue;
@@ -2224,6 +2422,10 @@ impl Sim {
             };
             ch.state.no = e.state_no;
             ch.state.time = e.state_time;
+            ch.team_side = self.chars[owner].team_side;
+            ch.parent_index = Some(owner);
+            ch.root_index = self.chars[owner].root_index.or(Some(owner));
+            ch.state_owner_index = ch.root_index;
 
             let def = self
                 .state_table_for(owner)
@@ -2256,8 +2458,39 @@ impl Sim {
                     if ctrl.name.starts_with("target") {
                         continue;
                     }
-                    if check_triggers(ctrl, &ch, None, &mut self.warnings) {
-                        let _ = apply(ctrl, &mut ch);
+                    let owner_char = &redirect_chars[owner];
+                    let root_index = owner_char.root_index.unwrap_or(owner);
+                    let p2 = redirect_chars
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, candidate)| {
+                            *index != owner
+                                && candidate.life > 0
+                                && candidate.team_side.is_some_and(|side| {
+                                    owner_char
+                                        .team_side
+                                        .is_some_and(|owner_side| side != owner_side)
+                                })
+                        })
+                        .min_by(|(_, left), (_, right)| {
+                            let distance = |candidate: &CharState| {
+                                (candidate.pos[0] - ch.pos[0]).powi(2)
+                                    + (candidate.pos[1] - ch.pos[1]).powi(2)
+                            };
+                            distance(left).total_cmp(&distance(right))
+                        })
+                        .map(|(_, candidate)| candidate);
+                    let redirects = vm::RedirectContext {
+                        parent: Some(owner_char),
+                        root: redirect_chars.get(root_index),
+                        p2,
+                        state_owner: redirect_chars.get(root_index),
+                        chars: &redirect_chars,
+                        entities: &redirect_entities,
+                        current_index: Some(owner),
+                    };
+                    if check_triggers(ctrl, &ch, &redirects, &mut self.warnings) {
+                        let _ = apply_with_redirects(ctrl, &mut ch, &redirects);
                         if ch.pending_state.is_some() {
                             break;
                         }
@@ -2405,9 +2638,12 @@ impl Sim {
                     h.already_hit = true;
                 }
                 // A successful hit registers the defender as a target.
-                if !self.chars[a].targets.contains(&d) && self.chars[a].targets.len() < 8 {
+                let unique_target = !self.chars[a].targets.contains(&d);
+                if unique_target && self.chars[a].targets.len() < 8 {
                     self.chars[a].targets.push(d);
                 }
+                let hit_id = self.chars[a].player_id.unwrap_or(a as i32);
+                self.chars[a].target_hit_ids.insert(d, hit_id);
                 // Guard: a guarding defender facing the attacker blocks the hit
                 // when `guardflag` allows its posture.
                 if self.chars[d].guarding
@@ -2419,8 +2655,15 @@ impl Sim {
                     def.hitpause = 2;
                     def.life = def.life.saturating_sub(hd.guard_damage);
                     def.vel[0] = facing * def.facing; // small block pushback
+                    self.chars[a].move_contact_time = -1;
+                    self.chars[a].move_contact_type = 1;
+                    self.chars[a].guard_count = self.chars[a].guard_count.saturating_add(1);
                     continue;
                 }
+                if unique_target {
+                    self.chars[a].uniq_hit_count = self.chars[a].uniq_hit_count.saturating_add(1);
+                }
+                self.chars[a].hit_count = self.chars[a].hit_count.saturating_add(1);
                 // Corner push: if the defender is already at the wall, the
                 // attacker takes the pushback instead.
                 let projected = self.chars[d].pos[0] + facing * 16.0;
@@ -2434,6 +2677,8 @@ impl Sim {
                     self.chars[a].pos[0] -= facing * excess;
                 }
                 self.chars[a].hitpause = hd.pause_attacker;
+                self.chars[a].move_contact_time = -1;
+                self.chars[a].move_contact_type = 0;
                 let (hit_state, hit_vel) = match def_type {
                     StateType::A => (5020, hd.air_velocity),
                     StateType::C => (5001, hd.ground_velocity),
@@ -2448,6 +2693,7 @@ impl Sim {
                     def.state.ps.clear();
                     def.hitdef = None;
                     def.last_hit_attr = hd.attr.clone();
+                    def.fall = hd.fall;
                 }
                 // Apply the actual get-hit StateDef (move type, physics,
                 // animation and ctrl) instead of only changing the state number.
@@ -2471,29 +2717,46 @@ fn run_target_controller(
     ctrl: &CompiledController,
     chars: &mut [CharState],
     i: usize,
+    redirects: &vm::RedirectContext<'_>,
 ) -> Result<ExecResult, EvalError> {
-    let id = param_i32(ctrl, "id", &chars[i])?;
+    let id = param_i32_with_redirects(ctrl, "id", &chars[i], redirects)?;
     let matches = |t: usize| match id {
         Some(id) if id >= 0 => t as i32 + 1 == id,
         _ => true,
     };
     match ctrl.name.as_str() {
         "targetadd" => {
-            let pid = param_i32(ctrl, "playerid", &chars[i])?.unwrap_or(0);
+            let pid =
+                param_i32_with_redirects(ctrl, "playerid", &chars[i], redirects)?.unwrap_or(0);
             if pid > 0 {
                 let idx = (pid - 1) as usize;
                 if idx < chars.len() && idx != i && !chars[i].targets.contains(&idx) {
                     chars[i].targets.push(idx);
+                    let hit_id = chars[idx].player_id.unwrap_or(pid);
+                    chars[i].target_hit_ids.insert(idx, hit_id);
                 }
             }
         }
         "targetdrop" => {
-            let exclude = param_i32(ctrl, "excludeid", &chars[i])?;
-            let list = &mut chars[i].targets;
-            if let Some(ex) = exclude {
-                list.retain(|&t| t as i32 + 1 == ex);
-            } else {
-                list.clear();
+            let exclude = param_i32_with_redirects(ctrl, "excludeid", &chars[i], redirects)?;
+            let removed = {
+                let list = &mut chars[i].targets;
+                if let Some(ex) = exclude {
+                    let removed: Vec<usize> = list
+                        .iter()
+                        .copied()
+                        .filter(|&t| t as i32 + 1 != ex)
+                        .collect();
+                    list.retain(|&t| t as i32 + 1 == ex);
+                    removed
+                } else {
+                    let removed = list.clone();
+                    list.clear();
+                    removed
+                }
+            };
+            for target in removed {
+                chars[i].target_hit_ids.remove(&target);
             }
         }
         _ => {
@@ -2505,52 +2768,60 @@ fn run_target_controller(
                 .collect();
             match ctrl.name.as_str() {
                 "targetlifeadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].life = chars[t].life.wrapping_add(v);
                     }
                 }
                 "targetpoweradd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].power = chars[t].power.wrapping_add(v);
                     }
                 }
                 "targetdizzypointsadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].dizzy_points = chars[t].dizzy_points.wrapping_add(v);
                     }
                 }
                 "targetguardpointsadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].guard_points = chars[t].guard_points.wrapping_add(v);
                     }
                 }
                 "targetredlifeadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].red_life = chars[t].red_life.wrapping_add(v);
                     }
                 }
                 "targetscoreadd" => {
-                    let v = param_i32(ctrl, "value", &chars[i])?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].score = chars[t].score.wrapping_add(v);
                     }
                 }
                 "targetveladd" => {
-                    let x = param_f32(ctrl, "x", &chars[i])?.unwrap_or(0.0);
-                    let y = param_f32(ctrl, "y", &chars[i])?.unwrap_or(0.0);
+                    let x =
+                        param_f32_with_redirects(ctrl, "x", &chars[i], redirects)?.unwrap_or(0.0);
+                    let y =
+                        param_f32_with_redirects(ctrl, "y", &chars[i], redirects)?.unwrap_or(0.0);
                     for t in targets {
                         chars[t].vel[0] += x;
                         chars[t].vel[1] += y;
                     }
                 }
                 "targetvelset" => {
-                    let x = param_f32(ctrl, "x", &chars[i])?;
-                    let y = param_f32(ctrl, "y", &chars[i])?;
+                    let x = param_f32_with_redirects(ctrl, "x", &chars[i], redirects)?;
+                    let y = param_f32_with_redirects(ctrl, "y", &chars[i], redirects)?;
                     for t in targets {
                         let ch = &mut chars[t];
                         ch.vel[0] = x.unwrap_or(ch.vel[0]);
@@ -2558,7 +2829,8 @@ fn run_target_controller(
                     }
                 }
                 "targetstate" => {
-                    if let Some(v) = param_i32(ctrl, "value", &chars[i])? {
+                    if let Some(v) = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?
+                    {
                         for t in targets {
                             let ch = &mut chars[t];
                             ch.state.prev_no = ch.state.no;
@@ -2569,7 +2841,8 @@ fn run_target_controller(
                     }
                 }
                 "targetfacing" => {
-                    if let Some(v) = param_i32(ctrl, "value", &chars[i])? {
+                    if let Some(v) = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?
+                    {
                         for t in targets {
                             chars[t].facing = v as f32;
                         }
