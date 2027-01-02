@@ -2667,8 +2667,7 @@ impl Sim {
                     continue;
                 }
                 if unique_target {
-                    self.chars[a].uniq_hit_count =
-                        self.chars[a].uniq_hit_count.saturating_add(1);
+                    self.chars[a].uniq_hit_count = self.chars[a].uniq_hit_count.saturating_add(1);
                 }
                 self.chars[a].hit_count = self.chars[a].hit_count.saturating_add(1);
                 // Corner push: if the defender is already at the wall, the
