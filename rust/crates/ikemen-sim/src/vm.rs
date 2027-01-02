@@ -241,6 +241,20 @@ pub fn run_with_redirects(
                     pc += 1;
                     continue;
                 };
+                let resolved_index = target_index.or_else(|| {
+                    redirects
+                        .chars
+                        .iter()
+                        .position(|candidate| std::ptr::eq(candidate, target))
+                });
+                let nested_p2 = if matches!(
+                    kind,
+                    RedirectKind::P2 | RedirectKind::Enemy | RedirectKind::EnemyNear
+                ) {
+                    Some(ch)
+                } else {
+                    redirects.p2
+                };
                 let nested = RedirectContext {
                     parent: target
                         .parent_index
@@ -248,13 +262,13 @@ pub fn run_with_redirects(
                     root: target
                         .root_index
                         .and_then(|index| redirects.chars.get(index)),
-                    p2: Some(ch),
+                    p2: nested_p2,
                     state_owner: target
                         .state_owner_index
                         .and_then(|index| redirects.chars.get(index)),
                     chars: redirects.chars,
                     entities: redirects.entities,
-                    current_index: target_index,
+                    current_index: resolved_index,
                 };
                 stack.push(run_with_redirects(expr, target, &nested)?);
                 pc += 1;
