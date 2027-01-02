@@ -2603,11 +2603,9 @@ if !check_triggers(ctrl, &self.chars[i], &redirects, &mut self.warnings) {
             }
         }
     }
-}
 
-/// Applies a `Target*` controller: triggers are already checked. Targets are
-/// stored as indices into `chars`; `id` filters by 1-based player number.
-fn tick_helpers(&mut self) {
+    /// Advances helper entities using their owner's state table.
+    fn tick_helpers(&mut self) {
         for idx in 0..self.entities.len() {
             if self.entities[idx].kind != EntityKind::Helper {
                 continue;
