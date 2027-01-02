@@ -155,9 +155,14 @@ pub fn run_with_redirects(
                     RedirectKind::Target => {
                         let wanted_id = arg(0, -1);
                         usize::try_from(arg(1, 0)).ok().and_then(|wanted_index| {
-                            ch.targets.iter().copied().filter(|target| {
-                                wanted_id < 0 || ch.target_hit_ids.get(target).copied() == Some(wanted_id)
-                            }).nth(wanted_index)
+                            ch.targets
+                                .iter()
+                                .copied()
+                                .filter(|target| {
+                                    wanted_id < 0
+                                        || ch.target_hit_ids.get(target).copied() == Some(wanted_id)
+                                })
+                                .nth(wanted_index)
                         })
                     }
                     _ => None,
