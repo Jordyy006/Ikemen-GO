@@ -2993,31 +2993,36 @@ fn run_target_controller(
                     }
                 }
                 "targetpoweradd" => {
-                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].power = chars[t].power.wrapping_add(v);
                     }
                 }
                 "targetdizzypointsadd" => {
-                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].dizzy_points = chars[t].dizzy_points.wrapping_add(v);
                     }
                 }
                 "targetguardpointsadd" => {
-                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].guard_points = chars[t].guard_points.wrapping_add(v);
                     }
                 }
                 "targetredlifeadd" => {
-                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].red_life = chars[t].red_life.wrapping_add(v);
                     }
                 }
                 "targetscoreadd" => {
-                    let v = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
+                    let v =
+                        param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?.unwrap_or(0);
                     for t in targets {
                         chars[t].score = chars[t].score.wrapping_add(v);
                     }
@@ -3033,8 +3038,8 @@ fn run_target_controller(
                     }
                 }
                 "targetvelset" => {
-                    let x = param_f32(ctrl, "x", &chars[i])?;
-                    let y = param_f32(ctrl, "y", &chars[i])?;
+                    let x = param_f32_with_redirects(ctrl, "x", &chars[i], redirects)?;
+                    let y = param_f32_with_redirects(ctrl, "y", &chars[i], redirects)?;
                     for t in targets {
                         let ch = &mut chars[t];
                         ch.vel[0] = x.unwrap_or(ch.vel[0]);
@@ -3054,7 +3059,8 @@ fn run_target_controller(
                     }
                 }
                 "targetfacing" => {
-                    if let Some(v) = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)? {
+                    if let Some(v) = param_i32_with_redirects(ctrl, "value", &chars[i], redirects)?
+                    {
                         for t in targets {
                             chars[t].facing = v as f32;
                         }
