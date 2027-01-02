@@ -365,6 +365,10 @@ pub(crate) fn apply_call(name: &str, args: &[Value], ch: &CharState) -> Result<V
             let hit = ch.commands.iter().any(|c| c.eq_ignore_ascii_case(wanted));
             Ok(Value::Int(i32::from(hit)))
         }
+        "movecontact" => Value::Int(if ch.move_contact_type == 2 { 0 } else { ch.move_contact_time.abs() }),
+        "movehit" => Value::Int(if ch.move_contact_type == 0 { ch.move_contact_time.abs() } else { 0 }),
+        "moveguarded" => Value::Int(if ch.move_contact_type == 1 { ch.move_contact_time.abs() } else { 0 }),
+        "movereversed" => Value::Int(if ch.move_contact_type == 2 { ch.move_contact_time.abs() } else { 0 }),
         "hitdefattr" => {
             let Some(Value::Str(wanted)) = args.first() else {
                 return Err(EvalError::WrongArity(name.to_string()));
