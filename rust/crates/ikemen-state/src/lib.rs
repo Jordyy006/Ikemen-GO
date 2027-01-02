@@ -77,6 +77,8 @@ pub struct HitDefRun {
     pub already_hit: bool,
     /// `hittime`: hitstun applied on hit.
     pub hittime: i32,
+    /// `fall`: whether the hit reaction should enter the downed/fall sequence.
+    pub fall: bool,
     /// `pausetime` first value: hitpause of the attacker.
     pub pause_attacker: i32,
     /// `pausetime` second value: hitpause of the defender.
@@ -494,6 +496,7 @@ impl GameState {
                     bytes.extend_from_slice(&h.guard_damage.to_le_bytes());
                     bytes.push(u8::from(h.already_hit));
                     bytes.extend_from_slice(&h.hittime.to_le_bytes());
+                    bytes.push(u8::from(h.fall));
                     bytes.extend_from_slice(&h.pause_attacker.to_le_bytes());
                     bytes.extend_from_slice(&h.pause_defender.to_le_bytes());
                     for flag in [&h.hitflag, &h.guardflag] {
